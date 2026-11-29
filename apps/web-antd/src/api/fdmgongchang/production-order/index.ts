@@ -694,11 +694,12 @@ export function batchAddEngrave(data: { itemIds: number[]; orderId: number }) {
 
 export function getFactoryProductionOrders(
   params: FdmgongchangProductionOrderApi.PageReq,
+  factoryId?: number,
 ) {
   return requestClient.get<PageResult<FdmgongchangProductionOrderApi.Order>>(
     `${BASE}/factory-page`,
     {
-      headers: factoryHeaders(),
+      headers: factoryHeaders(factoryId),
       params,
     },
   );
@@ -928,6 +929,61 @@ export function getSupplyMatch(id: number, stockOnly?: boolean) {
   return requestClient.get<FdmgongchangSupplyMatchApi.Match[]>(
     `${BASE}/supply-match`,
     { headers: factoryHeaders(), params: { id, stockOnly } },
+  );
+}
+
+export interface OrderFinishedStockBoard {
+  matches: FdmgongchangSupplyMatchApi.Match[];
+  order: FdmgongchangProductionOrderApi.Order;
+  warehouseName: null | string;
+  warehouseStocks: Array<{
+    quantity: number | string;
+    skuId: string;
+    unit: null | string;
+  }>;
+}
+
+export function getOrderFinishedStockBoard(id: number, factoryId: number) {
+  return requestClient.get<OrderFinishedStockBoard>(
+    `${BASE}/finished-stock-board`,
+    { headers: factoryHeaders(factoryId), params: { id } },
+  );
+}
+
+export type FinishedStockFilter = 'ALL' | 'PENDING' | 'READY' | 'SHORTAGE';
+
+export interface FinishedStockOrderSummary {
+  completedCount: number;
+  customerName?: string;
+  deadline?: FdmgongchangProductionOrderApi.Order['requiredDate'];
+  factoryId: number;
+  id: number;
+  itemCount: number;
+  orderNo: string;
+  pendingCount: number;
+  readyCount: number;
+  shortageCount: number;
+  status: FdmgongchangProductionOrderApi.Order['status'];
+  statusLabel: string;
+  subject?: string;
+}
+
+export interface FinishedStockOverview extends PageResult<FinishedStockOrderSummary> {
+  counts: { all: number; pending: number; ready: number; shortage: number };
+}
+
+export function getFinishedStockOverview(
+  params: {
+    filter: FinishedStockFilter;
+    keyword?: string;
+    pageNo: number;
+    pageSize: number;
+  },
+  factoryId: number,
+) {
+  return requestClient.get<FinishedStockOverview>(
+    `${BASE}/finished-stock-overview`,
+    { headers: factoryHeaders(factoryId), params },
   );
 }
 

@@ -228,6 +228,8 @@ export namespace FdmgongchangScheduleApi {
     sequence?: null | number;
     /** 开片车间按下发板材换算的整片产量。 */
     sliceBoardYield?: Decimal | null;
+    /** 开片本任务已净领板材张数，扣除退料。 */
+    sliceIssuedBoardQuantity?: Decimal | null;
     spec?: null | string;
     unit?: null | string;
     workDate: DateValue;

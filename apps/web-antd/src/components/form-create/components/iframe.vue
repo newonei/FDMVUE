@@ -2,6 +2,8 @@
 <script lang="ts" setup>
 import { computed } from 'vue';
 
+import { Empty } from 'ant-design-vue';
+
 import { isUrl } from '#/utils';
 
 defineOptions({ name: 'IframeComponent' });
@@ -62,7 +64,7 @@ const showPreview = computed(() => {
 
     <!-- 无 URL 或无效 URL 提示 -->
     <div v-else class="iframe-placeholder">
-      <a-empty description="请在右侧属性面板配置 URL 地址" />
+      <Empty description="请在右侧属性面板配置 URL 地址" />
     </div>
   </div>
 </template>

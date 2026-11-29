@@ -11,6 +11,7 @@ import { message } from 'ant-design-vue';
 import { getSimpleDictDataList } from '#/api/system/dict/data';
 import { accessRoutes, coreRouteNames } from '#/router/routes';
 import { useAuthStore } from '#/store';
+import { reportStartupFailure, setStartupStage } from '#/utils/startup-state';
 import { rememberCapture } from '#/views/fdmmcp/experience/DesktopCaptureTransfer';
 
 import { generateAccess } from './access';
@@ -53,6 +54,7 @@ function setupCommonGuard(router: Router) {
  */
 function setupAccessGuard(router: Router) {
   router.beforeEach(async (to, from) => {
+    setStartupStage('route');
     const accessStore = useAccessStore();
     const userStore = useUserStore();
     const authStore = useAuthStore();
@@ -110,10 +112,17 @@ function setupAccessGuard(router: Router) {
         content: `${$t('common.loadingMenu')}...`,
       });
       try {
+        setStartupStage('permission');
         const authPermissionInfo = await authStore.fetchUserInfo();
         if (authPermissionInfo) {
           userInfo = authPermissionInfo.user;
         }
+      } catch (error) {
+        // On session expiry the request client clears the token before redirecting to login.
+        if (accessStore.accessToken) {
+          reportStartupFailure('permission');
+        }
+        throw error;
       } finally {
         loading();
       }
@@ -121,6 +130,7 @@ function setupAccessGuard(router: Router) {
     const userRoles = userStore.userRoles ?? [];
 
     // 生成菜单和路由
+    setStartupStage('menu');
     const { accessibleMenus, accessibleRoutes } = await generateAccess({
       roles: userRoles,
       router,
@@ -143,6 +153,7 @@ function setupAccessGuard(router: Router) {
     }
     const target = router.resolve(redirectPath);
     const legacy = legacyFallback(router, target);
+    setStartupStage('route');
     if (legacy) return legacy;
     return {
       ...target,

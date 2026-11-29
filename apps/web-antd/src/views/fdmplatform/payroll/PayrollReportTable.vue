@@ -6,7 +6,7 @@ import { currency } from './model';
 type Cell = null | number | string;
 const props = defineProps<{
   action?: string;
-  columns: Array<{
+  columns: ReadonlyArray<{
     format?: 'currency' | 'number' | 'percent';
     key: string;
     label: string;

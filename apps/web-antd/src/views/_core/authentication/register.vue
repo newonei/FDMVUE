@@ -5,7 +5,8 @@ import type { AuthApi } from '#/api/core/auth';
 
 import { computed, h, onMounted, ref } from 'vue';
 
-import { AuthenticationRegister, Verification, z } from '@vben/common-ui';
+import { AuthenticationRegister, z } from '@vben/common-ui';
+import { Verification } from '@vben/common-ui/es/verification';
 import { isCaptchaEnable, isTenantEnable } from '@vben/hooks';
 import { $t } from '@vben/locales';
 import { useAccessStore } from '@vben/stores';

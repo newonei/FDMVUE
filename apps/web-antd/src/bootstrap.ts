@@ -1,5 +1,10 @@
-import { createApp, watchEffect } from 'vue';
+import { createApp, nextTick, watchEffect } from 'vue';
 import VueDOMPurifyHTML from 'vue-dompurify-html';
+import {
+  isNavigationFailure,
+  NavigationFailureType,
+  START_LOCATION,
+} from 'vue-router';
 
 import { registerAccessDirective } from '@vben/access';
 import { registerLoadingDirective } from '@vben/common-ui/es/loading';
@@ -9,9 +14,11 @@ import '@vben/styles';
 import '@vben/styles/antd';
 
 import { useTitle } from '@vueuse/core';
+import { Modal } from 'ant-design-vue';
 
 import { $t, setupI18n } from '#/locales';
-import { setupFormCreate } from '#/plugins/form-create';
+import { installFormCreateRouteGuard } from '#/plugins/form-create/routes';
+import { reportStartupFailure, setStartupStage } from '#/utils/startup-state';
 
 import { initComponentAdapter } from './adapter/component';
 import { initSetupVbenForm } from './adapter/form';
@@ -36,6 +43,8 @@ async function bootstrap(namespace: string) {
 
   const app = createApp(App);
   app.use(VueDOMPurifyHTML);
+  // Official business pages also resolve a-modal by its global name.
+  app.use(Modal);
 
   // 注册v-loading指令
   registerLoadingDirective(app, {
@@ -57,10 +66,29 @@ async function bootstrap(namespace: string) {
   initTippy(app);
 
   // 配置路由及路由守卫
+  installFormCreateRouteGuard(app, router);
+  setStartupStage('route');
+  // Vue Router starts its initial navigation during installation. Wait for
+  // the first successful navigation even if an earlier attempt fails.
+  const firstRouteReady = new Promise<void>((resolve) => {
+    const removeErrorHandler = router.onError((error) => {
+      reportStartupFailure('route');
+      if (import.meta.env.DEV) {
+        console.error('[FDM startup] Initial navigation failed', error);
+      }
+    });
+    const removeAfterEach = router.afterEach((to, _from, failure) => {
+      if (isNavigationFailure(failure, NavigationFailureType.aborted)) {
+        reportStartupFailure('route');
+      }
+      if (!failure && to !== START_LOCATION) {
+        removeErrorHandler();
+        removeAfterEach();
+        resolve();
+      }
+    });
+  });
   app.use(router);
-
-  // formCreate
-  setupFormCreate(app);
 
   // 配置Motion插件
   const { MotionPlugin } = await import('@vben/plugins/motion');
@@ -100,6 +128,8 @@ async function bootstrap(namespace: string) {
   };
 
   app.mount('#app');
+  await firstRouteReady;
+  await nextTick();
 }
 
 export { bootstrap };

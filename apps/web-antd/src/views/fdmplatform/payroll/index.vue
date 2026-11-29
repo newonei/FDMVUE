@@ -2,10 +2,12 @@
 import type { PayrollFilters } from './payroll-filters';
 
 import type {
+  PayrollAnalyticsOptions,
   PayrollBatch,
   PayrollCandidate,
   PayrollDelivery,
   PayrollDepartmentMonth,
+  PayrollEmployeeMonth,
   PayrollImportPreview,
   PayrollMonthlyAnalytics,
   PayrollMonthlyTotals,
@@ -42,16 +44,13 @@ import {
   CircleAlert,
   CloudUpload,
   Download,
-  Grid,
   History,
-  InspectionPanel,
   LayoutGrid,
   List,
   LockKeyhole,
   RefreshCw,
   Settings,
   Upload,
-  UserRoundPen,
   X,
 } from '@vben/icons';
 
@@ -93,37 +92,18 @@ import {
   total,
   validMonth,
 } from './model';
-import PayrollAnalytics from './PayrollAnalytics.vue';
+import PayrollDashboard from './PayrollDashboard.vue';
 import PayrollFiltersBar from './PayrollFilters.vue';
 import PayrollSlipFields from './PayrollSlipFields.vue';
-import PayrollTrend from './PayrollTrend.vue';
 
 defineOptions({ name: 'FdmPlatformPayroll' });
 
 const tabs = [
   {
     id: 'overall',
-    label: '薪酬总览',
+    label: '薪酬看板',
     icon: LayoutGrid,
-    description: '查看月度与年度薪资总额，比较各年同月变化。',
-  },
-  {
-    id: 'employee',
-    label: '员工薪资',
-    icon: UserRoundPen,
-    description: '按姓名查找员工，查看历史明细、薪资趋势及构成。',
-  },
-  {
-    id: 'cost',
-    label: '人力成本',
-    icon: InspectionPanel,
-    description: '按区域、公司和部门分析工资趋势、单位缴费及人均薪资。',
-  },
-  {
-    id: 'departments',
-    label: '部门统计',
-    icon: Grid,
-    description: '查询各部门月度和年度薪资，按金额比较部门分布。',
+    description: '',
   },
   {
     id: 'overview',
@@ -167,19 +147,8 @@ const canConfigure = computed(() =>
 );
 
 const tab = ref<Tab>('overall');
-const analyticsView = computed(() => {
-  const value = tab.value;
-  if (
-    value === 'overall' ||
-    value === 'employee' ||
-    value === 'cost' ||
-    value === 'departments'
-  )
-    return value;
-  return undefined;
-});
 const monthlyWork = computed(
-  () => !analyticsView.value && tab.value !== 'settings',
+  () => tab.value !== 'overall' && tab.value !== 'settings',
 );
 const initialMonth = ref(monthOffset(currentMonth(), -1));
 const filters = ref<PayrollFilters>({
@@ -213,6 +182,8 @@ const monthDeliveries = ref<PayrollDelivery[]>([]);
 const sendScopeReady = ref(false);
 const sendScopeError = ref('');
 const organizations = ref<PayrollOrganization[]>([]);
+const analyticsOptions = ref<PayrollAnalyticsOptions>();
+const organizationLoading = ref(true);
 const organizationError = ref('');
 const monthly = ref<PayrollMonthlyAnalytics[]>([]);
 const departmentTotals = ref<PayrollDepartmentMonth[]>([]);
@@ -292,7 +263,6 @@ const eligibleRows = computed(() => {
     (row) =>
       (!company.value || row.company === company.value) &&
       (!department.value || row.department === department.value) &&
-      (!region.value || row.region === region.value) &&
       row.name.includes(keyword) &&
       ['EXPIRED', 'FAILED', 'PENDING'].includes(
         latestByRow.value.get(row.id)?.status ?? 'PENDING',
@@ -349,12 +319,12 @@ function percentChange(next: number, previous: number) {
     : ((next - previous) / Math.abs(previous)) * 100;
 }
 
-const trend = computed(() =>
+const currentPeriodTotals = computed(() =>
   monthly.value.filter((item) => item.month >= filters.value.startMonth),
 );
 const overviewTotals = computed(() => {
   const totals = { gross: 0, net: 0, people: 0 };
-  for (const item of trend.value) {
+  for (const item of currentPeriodTotals.value) {
     totals.gross += item.gross;
     totals.net += item.net;
     totals.people += item.people;
@@ -425,7 +395,7 @@ const composition = computed(() =>
   incomeGroups.map(({ title, color, keys }) => ({
     title,
     color,
-    cents: trend.value.reduce(
+    cents: currentPeriodTotals.value.reduce(
       (sum, row) =>
         sum + keys.reduce((amount, key) => amount + (row.income[key] ?? 0), 0),
       0,
@@ -439,9 +409,11 @@ const compositionTotal = computed(() =>
 async function loadOrganizations() {
   const request = ++organizationRequest;
   organizationError.value = '';
+  organizationLoading.value = true;
   try {
     const options = await getPayrollAnalyticsOptions();
     if (request !== organizationRequest) return;
+    analyticsOptions.value = options;
     organizations.value = options.organizations;
     const latest = options.months.at(-1);
     if (
@@ -463,6 +435,8 @@ async function loadOrganizations() {
   } catch (error) {
     if (request === organizationRequest)
       organizationError.value = errorText(error);
+  } finally {
+    if (request === organizationRequest) organizationLoading.value = false;
   }
 }
 
@@ -805,7 +779,9 @@ function releaseDialog() {
   employee.value = undefined;
   employeeHistory.value = undefined;
   notice.value = undefined;
-  candidateRows.value = [];
+  sendRows.value = [];
+  sendRegions.value = [];
+  sendRegion.value = null;
   selectedCandidates.value = {};
   selectedRecipientRows.value = [];
   sendSlipFields.value = [];
@@ -813,12 +789,27 @@ function releaseDialog() {
   mode.value = undefined;
 }
 
-function showEmployee(row: PayrollRow, period = month.value) {
+function historyTotals(result: PayrollEmployeeMonth[]) {
+  return result
+    .toSorted((a, b) => b.month.localeCompare(a.month))
+    .map(({ month, row }) => ({
+      gross: row.gross,
+      month,
+      net: row.net,
+      people: 1,
+    }));
+}
+
+function showEmployee(
+  row: PayrollRow,
+  period = month.value,
+  history?: PayrollEmployeeMonth[],
+) {
   employee.value = row;
   employeeMonth.value = period;
   employeePane.value = 'items';
   showAllFields.value = false;
-  employeeHistory.value = undefined;
+  employeeHistory.value = history && historyTotals(history);
   historyLoading.value = false;
   historyError.value = '';
   showDialog('employee');
@@ -838,14 +829,7 @@ async function showHistory() {
       startMonth: filters.value.startMonth,
     });
     if (request === historyRequest) {
-      employeeHistory.value = result
-        .toSorted((a, b) => b.month.localeCompare(a.month))
-        .map(({ month, row }) => ({
-          gross: row.gross,
-          month,
-          net: row.net,
-          people: 1,
-        }));
+      employeeHistory.value = historyTotals(result);
     }
   } catch (error) {
     if (request === historyRequest) historyError.value = errorText(error);
@@ -985,7 +969,9 @@ async function confirmImport() {
 
 const sendGroup = ref(1);
 const sendGroupSize = 100;
-const candidateRows = ref<PayrollRow[]>([]);
+const sendRows = ref<PayrollRow[]>([]);
+const sendRegions = ref<string[]>([]);
+const sendRegion = ref<null | string>(null);
 const candidates = ref<Record<string, PayrollCandidate[]>>({});
 const selectedCandidates = ref<
   Partial<Record<string, PayrollCandidate['userId']>>
@@ -998,6 +984,11 @@ const sending = ref(false);
 const showNoticeInSend = ref(false);
 let candidateRequest = 0;
 
+const candidateRows = computed(() =>
+  sendRegion.value === null
+    ? sendRows.value
+    : sendRows.value.filter((row) => (row.region ?? '') === sendRegion.value),
+);
 const groups = computed(() =>
   Math.max(1, Math.ceil(candidateRows.value.length / sendGroupSize)),
 );
@@ -1044,18 +1035,18 @@ const canSubmitSend = computed(
 async function loadCandidates(group = 1) {
   const request = ++candidateRequest;
   sendGroup.value = group;
-  candidateLoading.value = true;
   candidateError.value = '';
   candidates.value = {};
   selectedCandidates.value = {};
   selectedRecipientRows.value = [];
+  const rows = groupRows.value;
+  candidateLoading.value = rows.length > 0;
+  if (rows.length === 0) return;
   try {
-    const result = await getPayrollCandidates(
-      groupRows.value.map((row) => row.id),
-    );
+    const result = await getPayrollCandidates(rows.map((row) => row.id));
     if (request !== candidateRequest) return;
     candidates.value = result;
-    for (const row of groupRows.value) {
+    for (const row of rows) {
       const options = result[row.id];
       if (options?.length === 1) {
         selectedCandidates.value[row.id] = options[0]!.userId;
@@ -1081,7 +1072,15 @@ function unselectRecipient(rowId: string) {
 }
 function startSend() {
   if (!canSend.value || eligibleRows.value.length === 0) return;
-  candidateRows.value = eligibleRows.value;
+  sendRows.value = eligibleRows.value;
+  sendRegion.value = region.value || null;
+  const regions = new Set(
+    (batch.value?.rows ?? []).map((row) => row.region ?? ''),
+  );
+  if (sendRegion.value !== null) regions.add(sendRegion.value);
+  sendRegions.value = [...regions].toSorted((a, b) =>
+    a.localeCompare(b, 'zh-CN'),
+  );
   sendSlipFields.value = [];
   showNoticeInSend.value = false;
   showDialog('send');
@@ -1104,9 +1103,9 @@ async function confirmSend() {
       ...monthDeliveries.value.filter(({ id }) => !currentIds.has(id)),
     ];
     const sentRows = new Set(records.map(({ rowId }) => rowId));
-    const remaining = candidateRows.value.filter(({ id }) => !sentRows.has(id));
-    if (groups.value > 1 && remaining.length > 0) {
-      candidateRows.value = remaining;
+    const hasMultipleGroups = groups.value > 1;
+    sendRows.value = sendRows.value.filter(({ id }) => !sentRows.has(id));
+    if (hasMultipleGroups && candidateRows.value.length > 0) {
       void loadCandidates(Math.min(sendGroup.value, groups.value));
     } else {
       dialog.value?.close();
@@ -1136,9 +1135,17 @@ function showNotice(item: PayrollPeriodDelivery) {
       <div class="page-intro">
         <div>
           <h1>薪酬管理</h1>
-          <p>{{ currentTab.description }}</p>
+          <p v-if="currentTab.description">{{ currentTab.description }}</p>
         </div>
         <div v-if="canQuery && tab !== 'settings'" class="actions">
+          <button
+            v-if="tab === 'overview'"
+            class="button"
+            type="button"
+            @click="navigate('overall')"
+          >
+            <LayoutGrid :size="16" /> 查看历史趋势
+          </button>
           <button
             v-if="canImport"
             class="button"
@@ -1180,17 +1187,20 @@ function showNotice(item: PayrollPeriodDelivery) {
         </nav>
 
         <PayrollFiltersBar
-          v-show="tab !== 'settings'"
+          v-show="monthlyWork"
           v-model="filters"
           :initial-month="initialMonth"
         />
 
-        <PayrollAnalytics
-          v-if="analyticsView"
-          :view="analyticsView"
-          :report-month="initialMonth"
-          :filters="filters"
+        <PayrollDashboard
+          v-show="tab === 'overall'"
+          :enabled="active && tab === 'overall'"
+          :options="analyticsOptions"
+          :options-error="organizationError"
+          :options-loading="organizationLoading"
+          :refresh="refresh"
           @detail="showEmployee"
+          @refresh="refresh++"
         />
 
         <div v-if="monthlyWork" class="filters">
@@ -1323,20 +1333,6 @@ function showNotice(item: PayrollPeriodDelivery) {
             <section class="panel dashboard-panel">
               <div class="panel-head">
                 <div>
-                  <h2>薪酬趋势</h2>
-                  <p>{{ rangeLabel }} · 单位万元</p>
-                </div>
-                <div class="legend">
-                  <span><i></i>应发</span><span><i></i>实发</span>
-                </div>
-              </div>
-              <PayrollTrend v-if="trend.length" :month="month" :rows="trend" />
-              <div v-else class="empty">所选范围内暂无薪酬趋势</div>
-            </section>
-
-            <section class="panel dashboard-panel">
-              <div class="panel-head">
-                <div>
                   <h2>实发薪酬排行</h2>
                   <p>点击查看员工明细</p>
                 </div>
@@ -1410,7 +1406,7 @@ function showNotice(item: PayrollPeriodDelivery) {
               <div v-else class="empty">所选期间暂无薪酬构成</div>
             </section>
 
-            <section class="panel dashboard-panel">
+            <section class="panel dashboard-panel delivery-progress-panel">
               <div class="panel-head">
                 <div>
                   <h2>工资条进度</h2>
@@ -1937,6 +1933,24 @@ function showNotice(item: PayrollPeriodDelivery) {
             <div class="callout">
               <CircleAlert :size="16" /><span>核对钉钉账号后勾选收件人，本批选中的员工使用同一组显示字段。</span>
             </div>
+            <div class="send-scope">
+              <label class="send-region">
+                <span>发送区域</span>
+                <select
+                  v-model="sendRegion"
+                  :disabled="sending"
+                  @change="loadCandidates()"
+                >
+                  <option :value="null">全部区域</option>
+                  <option v-for="area in sendRegions" :key="area" :value="area">
+                    {{ area || '区域未填写' }}
+                  </option>
+                </select>
+              </label>
+              <small aria-live="polite">
+                当前范围 {{ candidateRows.length }} 人
+              </small>
+            </div>
             <div v-if="settingsError" class="callout error" role="alert">
               {{ settingsError }}
               <button type="button" class="text-button" @click="loadSettings">
@@ -1956,6 +1970,9 @@ function showNotice(item: PayrollPeriodDelivery) {
             <div v-if="candidateLoading" class="empty" role="status">
               正在校验钉钉绑定…
             </div>
+            <p v-else-if="!groupRows.length" class="empty" role="status">
+              该区域在当前筛选范围内暂无可发送的工资条。
+            </p>
             <template v-else>
               <div class="recipient-head">
                 <div class="recipient-actions">
@@ -1995,7 +2012,11 @@ function showNotice(item: PayrollPeriodDelivery) {
                       "
                     />
                     <span>
-                      <strong>{{ row.name }}</strong><small>{{ row.company }} · {{ row.department }}</small>
+                      <strong>{{ row.name }}</strong>
+                      <small>
+                        {{ row.region || '区域未填写' }} · {{ row.company }} ·
+                        {{ row.department }}
+                      </small>
                     </span>
                   </label>
                   <span

@@ -63,8 +63,16 @@ export interface PortalSummary {
   cashflow?: FinanceDepartment | null;
 }
 
+export type PortalTodos = Pick<PortalSummary, 'todos'>;
+
 export function getPortalSummary(department: PortalDepartment) {
   return requestClient.get<PortalSummary>(
     `/fdmplatform/v1/portal/${department}`,
+  );
+}
+
+export function getPortalTodos(department: 'stock' | PortalDepartment) {
+  return requestClient.get<PortalTodos>(
+    `/fdmplatform/v1/portal/${department}/todos`,
   );
 }

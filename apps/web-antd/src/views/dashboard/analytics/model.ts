@@ -2,7 +2,7 @@ import type { BpmTaskApi } from '#/api/bpm/task';
 import type { ApprovalTask } from '#/api/fdmplatform/approval-inbox';
 import type {
   PortalDepartment,
-  PortalSummary,
+  PortalTodos,
 } from '#/api/fdmplatform/portal';
 
 import { portalDefinitions } from '#/views/fdmplatform/portal/model';
@@ -129,7 +129,7 @@ export function approvalItems(tasks: ApprovalTask[], now: number): WorkItem[] {
 
 export function portalItems(
   department: PortalDepartment,
-  summary: PortalSummary,
+  summary: PortalTodos,
 ): WorkItem[] {
   const definitions = new Map(
     portalDefinitions[department].todos.map((todo) => [todo.key, todo]),

@@ -1,0 +1,787 @@
+<script setup lang="ts">
+import type {
+  DashboardGrain,
+  DashboardRange,
+  OrganizationDimension,
+} from './dashboard-model';
+
+import type {
+  PayrollAnalyticsOptions,
+  PayrollDepartmentMonth,
+  PayrollEmployeeMatch,
+  PayrollEmployeeMonth,
+  PayrollMonthlyAnalytics,
+  PayrollRow,
+} from '#/api/fdmplatform/payroll';
+
+import { computed, nextTick, ref, watch } from 'vue';
+
+import {
+  ArrowRightLeft,
+  History,
+  InspectionPanel,
+  RefreshCw,
+  UserRoundPen,
+} from '@vben/icons';
+
+import { Select } from 'ant-design-vue';
+
+import {
+  getPayrollDepartmentMonths,
+  getPayrollEmployeeMonths,
+  getPayrollMonthlyAnalytics,
+  searchPayrollEmployees,
+} from '#/api/fdmplatform/payroll';
+
+import { errorText } from '../data';
+import {
+  dashboardOrganizations,
+  dashboardPeriods,
+  dashboardTotals,
+  payrollChange,
+  payrollQueryWindows,
+} from './dashboard-model';
+import {
+  currency,
+  incomeGroups,
+  monthLabel,
+  monthOffset,
+  validMonth,
+} from './model';
+import PayrollDashboardBreakdown from './PayrollDashboardBreakdown.vue';
+import PayrollDashboardTrend from './PayrollDashboardTrend.vue';
+import PayrollReportTable from './PayrollReportTable.vue';
+
+const props = defineProps<{
+  enabled: boolean;
+  options?: PayrollAnalyticsOptions;
+  optionsError: string;
+  optionsLoading: boolean;
+  refresh: number;
+}>();
+const emit = defineEmits<{
+  detail: [row: PayrollRow, month: string, history: PayrollEmployeeMonth[]];
+  refresh: [];
+}>();
+
+const grains = [
+  { label: '月度', value: 'month' },
+  { label: '季度', value: 'quarter' },
+  { label: '年度', value: 'year' },
+] as const;
+const ranges = [
+  { label: '全部历史', value: 'all' },
+  { label: '近 12 个月', value: '12' },
+  { label: '近 24 个月', value: '24' },
+  { label: '自定义', value: 'custom' },
+];
+const grain = ref<DashboardGrain>('month');
+const rangeMode = ref('all');
+const custom = ref<DashboardRange>();
+const customStart = ref('');
+const customEnd = ref('');
+const rangeError = ref('');
+const dimension = ref<OrganizationDimension>('department');
+const region = ref<null | string>(null);
+const company = ref('');
+const department = ref('');
+const employeeKey = ref<string>();
+const selectedPeriod = ref('');
+const details = ref<HTMLElement>();
+const monthlyRows = ref<PayrollMonthlyAnalytics[]>([]);
+const departmentRows = ref<PayrollDepartmentMonth[]>([]);
+const employeeRows = ref<PayrollEmployeeMonth[]>([]);
+const loading = ref(false);
+const loadError = ref('');
+
+const firstMonth = computed(() => props.options?.months[0]);
+const lastMonth = computed(() => props.options?.months.at(-1));
+const range = computed<DashboardRange | undefined>(() => {
+  const first = firstMonth.value;
+  const last = lastMonth.value;
+  if (!first || !last) return undefined;
+  if (rangeMode.value === 'custom' && custom.value) return custom.value;
+  if (rangeMode.value === 'all' || rangeMode.value === 'custom') {
+    return { endMonth: last, startMonth: first };
+  }
+  const start = monthOffset(last, 1 - Number(rangeMode.value));
+  return { endMonth: last, startMonth: start > first ? start : first };
+});
+
+function chooseRange(value: string) {
+  const current = range.value;
+  if (value === 'custom' && current) {
+    custom.value = current;
+    customStart.value = current.startMonth;
+    customEnd.value = current.endMonth;
+  }
+  rangeMode.value = value;
+  rangeError.value = '';
+}
+
+function applyRange() {
+  if (!validMonth(customStart.value) || !validMonth(customEnd.value)) {
+    rangeError.value = '请选择有效的开始和结束月份。';
+  } else if (customStart.value > customEnd.value) {
+    rangeError.value = '开始月份须早于或等于结束月份。';
+  } else if (
+    customStart.value < firstMonth.value! ||
+    customEnd.value > lastMonth.value!
+  ) {
+    rangeError.value = '日期须在已导入工资的历史范围内。';
+  } else {
+    rangeError.value = '';
+    custom.value = { endMonth: customEnd.value, startMonth: customStart.value };
+  }
+}
+
+const organizations = computed(() => props.options?.organizations ?? []);
+const unique = (values: string[]) =>
+  [...new Set(values)].toSorted((a, b) => a.localeCompare(b, 'zh-CN'));
+const regions = computed(() =>
+  unique(organizations.value.map((row) => row.region ?? '')),
+);
+const inRegion = computed(() =>
+  organizations.value.filter(
+    (row) => region.value === null || (row.region ?? '') === region.value,
+  ),
+);
+const companies = computed(() =>
+  unique(inRegion.value.map((row) => row.company)),
+);
+const departments = computed(() =>
+  unique(
+    inRegion.value
+      .filter((row) => !company.value || row.company === company.value)
+      .map((row) => row.department),
+  ),
+);
+const organizationScope = computed(() => ({
+  company: company.value || undefined,
+  department: department.value || undefined,
+  region: region.value ?? undefined,
+}));
+const scope = computed(() => ({
+  ...organizationScope.value,
+  employeeKey: employeeKey.value,
+}));
+
+function changeOrganization(level: 'company' | 'department' | 'region') {
+  if (level === 'region') company.value = '';
+  if (level !== 'department') department.value = '';
+}
+
+function reset() {
+  region.value = null;
+  changeOrganization('region');
+  employeeKey.value = undefined;
+  chooseRange('all');
+  selectedPeriod.value = '';
+}
+
+const employeeOpen = ref(false);
+const searchTerm = ref('');
+const employees = ref<PayrollEmployeeMatch[]>([]);
+const selectedEmployee = ref<PayrollEmployeeMatch>();
+const employeeLoading = ref(false);
+const employeeError = ref('');
+const employeePage = ref(0);
+const employeeMore = ref(false);
+let employeeRequest = 0;
+
+const employeeOptions = computed(() => {
+  const available = employees.value;
+  const selected = selectedEmployee.value;
+  const rows =
+    selected?.employeeKey === employeeKey.value &&
+    selected &&
+    !available.some((row) => row.employeeKey === selected.employeeKey)
+      ? [selected, ...available]
+      : available;
+  return rows.map((row) => ({
+    label: `${row.name} · ${row.company} / ${row.department}`,
+    value: row.employeeKey,
+  }));
+});
+
+function chooseEmployee(key: unknown) {
+  selectedEmployee.value = employees.value.find(
+    (row) => row.employeeKey === key,
+  );
+}
+
+async function loadEmployees(page: number, request: number) {
+  employeeLoading.value = true;
+  employeeError.value = '';
+  try {
+    const response = await searchPayrollEmployees({
+      ...organizationScope.value,
+      keyword: searchTerm.value.trim() || undefined,
+      page,
+    });
+    if (request !== employeeRequest) return;
+    const deduplicated = new Map(
+      (page === 1 ? [] : employees.value).map((row) => [row.employeeKey, row]),
+    );
+    for (const row of response.items) deduplicated.set(row.employeeKey, row);
+    employees.value = [...deduplicated.values()];
+    employeePage.value = page;
+    employeeMore.value = response.hasMore;
+  } catch (error) {
+    if (request === employeeRequest) employeeError.value = errorText(error);
+  } finally {
+    if (request === employeeRequest) employeeLoading.value = false;
+  }
+}
+
+watch(
+  [employeeOpen, searchTerm, organizationScope, () => props.refresh],
+  (_, __, onCleanup) => {
+    const request = ++employeeRequest;
+    employeeLoading.value = false;
+    employeeMore.value = false;
+    employeeError.value = '';
+    if (!employeeOpen.value) return;
+    employees.value = [];
+    employeeLoading.value = true;
+    const timer = setTimeout(() => void loadEmployees(1, request), 220);
+    onCleanup(() => clearTimeout(timer));
+  },
+);
+
+function employeeScroll(event: Event) {
+  const element = event.target as HTMLElement;
+  if (
+    employeeMore.value &&
+    !employeeLoading.value &&
+    element.scrollHeight - element.scrollTop - element.clientHeight < 56
+  ) {
+    void loadEmployees(employeePage.value + 1, employeeRequest);
+  }
+}
+
+function employeeDropdown(open: boolean) {
+  employeeOpen.value = open;
+  if (!open) searchTerm.value = '';
+}
+
+const query = computed(() => {
+  const dates = range.value;
+  return props.enabled && dates ? { ...dates, ...scope.value } : undefined;
+});
+
+watch(
+  [query, () => props.refresh],
+  async ([params], _, onCleanup) => {
+    if (!params) {
+      loading.value = false;
+      return;
+    }
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    loading.value = true;
+    loadError.value = '';
+    try {
+      const { startMonth, endMonth, ...filters } = params;
+      const dates = { endMonth, startMonth };
+      const prior = monthOffset(startMonth, -12);
+      const monthWindows = payrollQueryWindows({
+        endMonth,
+        startMonth: prior > firstMonth.value! ? prior : firstMonth.value!,
+      });
+      const windows = payrollQueryWindows(dates);
+      const jobs = [
+        Promise.all(
+          monthWindows.map((window) =>
+            getPayrollMonthlyAnalytics({ ...filters, ...window }),
+          ),
+        ),
+        Promise.all(
+          windows.map((window) =>
+            getPayrollDepartmentMonths({ ...filters, ...window }),
+          ),
+        ),
+        filters.employeeKey
+          ? Promise.all(
+              windows.map((window) =>
+                getPayrollEmployeeMonths({
+                  ...filters,
+                  ...window,
+                  employeeKey: filters.employeeKey!,
+                }),
+              ),
+            )
+          : Promise.resolve([]),
+      ] as const;
+      const [monthly, departments, employee] = await Promise.all(jobs);
+      if (!current) return;
+      monthlyRows.value = monthly.flat();
+      departmentRows.value = departments.flat();
+      employeeRows.value = employee.flat();
+    } catch (error) {
+      if (current) loadError.value = errorText(error);
+    } finally {
+      if (current) loading.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+watch([range, grain], () => {
+  selectedPeriod.value = '';
+});
+
+const periods = computed(() =>
+  range.value
+    ? dashboardPeriods(range.value, grain.value, monthlyRows.value)
+    : [],
+);
+const focusedPeriod = computed(() =>
+  periods.value.find((item) => item.key === selectedPeriod.value),
+);
+const detailsRange = computed(() => focusedPeriod.value ?? range.value);
+
+function inRange(month: string, dates?: DashboardRange) {
+  return Boolean(dates && month >= dates.startMonth && month <= dates.endMonth);
+}
+const totals = computed(() =>
+  dashboardTotals(
+    monthlyRows.value.filter((row) => inRange(row.month, range.value)),
+  ),
+);
+const detailTotals = computed(() => focusedPeriod.value ?? totals.value);
+const rangeLabel = computed(() => {
+  const dates = range.value;
+  if (!dates) return '';
+  const start = monthLabel(dates.startMonth);
+  return dates.startMonth === dates.endMonth
+    ? start
+    : `${start} 至 ${monthLabel(dates.endMonth)}`;
+});
+const coverage = computed(() =>
+  periods.value.reduce((sum, item) => sum + item.expectedMonths, 0),
+);
+const metrics = computed(() => {
+  const recorded = totals.value;
+  return [
+    {
+      icon: InspectionPanel,
+      label: '应发合计',
+      tint: 'indigo',
+      value: recorded.gross,
+    },
+    {
+      icon: ArrowRightLeft,
+      label: '实发合计',
+      tint: 'teal',
+      value: recorded.net,
+    },
+    {
+      icon: UserRoundPen,
+      label: '核算人月',
+      tint: 'blue',
+      value: recorded.people,
+      count: true,
+    },
+    {
+      icon: History,
+      label: '每人月实发',
+      tint: 'violet',
+      value: recorded.averageNet,
+    },
+  ];
+});
+const rankings = computed(() =>
+  dashboardOrganizations(
+    departmentRows.value.filter((row) =>
+      inRange(row.month, detailsRange.value),
+    ),
+    dimension.value,
+  ),
+);
+const composition = computed(() =>
+  detailTotals.value.recordedMonths
+    ? incomeGroups.map(({ title, keys }) => ({
+        amount: keys.reduce(
+          (sum, key) => sum + (detailTotals.value.income[key] ?? 0),
+          0,
+        ),
+        label: title,
+      }))
+    : [],
+);
+const scopeLabel = computed(() => focusedPeriod.value?.label ?? '所选全区间');
+const periodTable = computed(() =>
+  periods.value.toReversed().map((row) => ({
+    averageNet: row.averageNet,
+    cashGross: row.cashGross,
+    coverage: `${row.recordedMonths} / ${row.expectedMonths}`,
+    employer: row.employer,
+    gross: row.gross,
+    key: row.key,
+    label: row.label,
+    monthChange: payrollChange(row.gross, row.priorPeriod?.gross),
+    net: row.net,
+    people: row.people,
+    span:
+      row.startMonth === row.endMonth
+        ? row.startMonth
+        : `${row.startMonth} 至 ${row.endMonth}`,
+    yearChange: payrollChange(row.gross, row.previous?.gross),
+  })),
+);
+const periodColumns = computed(
+  () =>
+    [
+      { key: 'label', label: '工资期间' },
+      ...(grain.value === 'month' ? [] : [{ key: 'span', label: '统计月份' }]),
+      { key: 'coverage', label: '有记录月数' },
+      { format: 'currency', key: 'gross', label: '应发合计' },
+      { format: 'currency', key: 'cashGross', label: '应发（扣单位缴费）' },
+      { format: 'currency', key: 'employer', label: '单位缴费' },
+      { format: 'currency', key: 'net', label: '实发合计' },
+      {
+        format: 'number',
+        key: 'people',
+        label: grain.value === 'month' ? '核算人数' : '核算人月',
+      },
+      { format: 'currency', key: 'averageNet', label: '每人月实发' },
+      ...(grain.value === 'year'
+        ? []
+        : [
+            {
+              format: 'percent' as const,
+              key: 'monthChange',
+              label: '应发环比',
+            },
+          ]),
+      { format: 'percent', key: 'yearChange', label: '应发同比' },
+    ] as const,
+);
+const employeesInPeriod = computed(() =>
+  employeeRows.value
+    .filter(({ month }) => inRange(month, detailsRange.value))
+    .toSorted((a, b) => b.month.localeCompare(a.month))
+    .map(({ month, row }) => ({
+      company: row.company,
+      department: row.department,
+      gross: row.gross,
+      key: row.id,
+      month,
+      net: row.net,
+      region: row.region || '未填写',
+    })),
+);
+const employeeColumns = [
+  { key: 'month', label: '工资月份' },
+  { key: 'region', label: '区域' },
+  { key: 'company', label: '公司' },
+  { key: 'department', label: '部门' },
+  { format: 'currency', key: 'gross', label: '应发' },
+  { format: 'currency', key: 'net', label: '实发' },
+] as const;
+
+async function selectPeriod(key: string) {
+  selectedPeriod.value = key;
+  await nextTick();
+  details.value?.focus({ preventScroll: true });
+  details.value?.scrollIntoView({ block: 'start' });
+}
+
+function selectGroup(key: string) {
+  const group = rankings.value.find((item) => item.key === key)?.organization;
+  if (!group) return;
+  if (group.region !== undefined) region.value = group.region;
+  if (group.company !== undefined) company.value = group.company;
+  if (group.department !== undefined) department.value = group.department;
+}
+
+function openEmployee(key: string) {
+  const match = employeeRows.value.find(({ row }) => row.id === key);
+  if (match)
+    emit(
+      'detail',
+      match.row,
+      match.month,
+      employeeRows.value.filter(
+        ({ month, row }) =>
+          inRange(month, detailsRange.value) && row.region === match.row.region,
+      ),
+    );
+}
+</script>
+
+<template>
+  <div class="payroll-dashboard">
+    <div v-if="optionsError" class="board-panel board-status" role="alert">
+      <p>{{ optionsError }}</p>
+      <button type="button" class="board-button" @click="emit('refresh')">
+        重试
+      </button>
+    </div>
+    <p
+      v-else-if="optionsLoading && !options"
+      class="board-panel board-status"
+      role="status"
+    >
+      正在读取已导入的工资历史…
+    </p>
+    <div v-else-if="!range" class="board-panel board-status">
+      <h2>暂无已导入的工资数据</h2>
+      <p>导入工资表后，可按月、季度和年度查看薪酬变化。</p>
+    </div>
+    <template v-else>
+      <section class="board-panel board-filters" aria-label="看板筛选">
+        <div class="board-scope">
+          <label>
+            <span>区域</span>
+            <select v-model="region" @change="changeOrganization('region')">
+              <option :value="null">全部区域</option>
+              <option v-for="item in regions" :key="item" :value="item">
+                {{ item || '未填写' }}
+              </option>
+            </select>
+          </label>
+          <label>
+            <span>公司</span>
+            <select v-model="company" @change="changeOrganization('company')">
+              <option value="">全部公司</option>
+              <option v-for="item in companies" :key="item" :value="item">
+                {{ item }}
+              </option>
+            </select>
+          </label>
+          <label>
+            <span>部门</span>
+            <select
+              v-model="department"
+              @change="changeOrganization('department')"
+            >
+              <option value="">全部部门</option>
+              <option v-for="item in departments" :key="item" :value="item">
+                {{ item }}
+              </option>
+            </select>
+          </label>
+          <label class="employee-filter">
+            <span>人员</span>
+            <Select
+              v-model:value="employeeKey"
+              aria-label="人员"
+              allow-clear
+              show-search
+              :filter-option="false"
+              :loading="employeeLoading"
+              :options="employeeOptions"
+              :not-found-content="
+                employeeError || (employeeLoading ? '正在查找…' : '无匹配人员')
+              "
+              placeholder="按姓名搜索"
+              @change="chooseEmployee"
+              @dropdown-visible-change="employeeDropdown"
+              @popup-scroll="employeeScroll"
+              @search="searchTerm = $event"
+            />
+          </label>
+        </div>
+        <div class="board-filter-footer">
+          <div class="board-periods">
+            <label class="range-label">
+              <span>时间范围</span>
+              <select
+                :value="rangeMode"
+                @change="
+                  chooseRange(($event.target as HTMLSelectElement).value)
+                "
+              >
+                <option
+                  v-for="item in ranges"
+                  :key="item.value"
+                  :value="item.value"
+                >
+                  {{ item.label }}
+                </option>
+              </select>
+            </label>
+            <form
+              v-if="rangeMode === 'custom'"
+              class="custom-range"
+              @submit.prevent="applyRange"
+            >
+              <input
+                v-model="customStart"
+                type="month"
+                aria-label="开始月份"
+                :min="firstMonth"
+                :max="lastMonth"
+                required
+              />
+              <span>至</span>
+              <input
+                v-model="customEnd"
+                type="month"
+                aria-label="结束月份"
+                :min="firstMonth"
+                :max="lastMonth"
+                required
+              />
+              <button class="board-button" type="submit">应用</button>
+            </form>
+            <span v-else class="range-caption">{{ rangeLabel }}</span>
+          </div>
+          <div class="board-actions">
+            <button type="button" class="board-button ghost" @click="reset">
+              重置筛选
+            </button>
+            <button type="button" class="board-button" @click="emit('refresh')">
+              <RefreshCw :size="14" aria-hidden="true" /> 刷新
+            </button>
+          </div>
+        </div>
+        <p v-if="rangeError" class="board-error" role="alert">
+          {{ rangeError }}
+        </p>
+      </section>
+
+      <div v-if="loadError" class="board-panel board-status" role="alert">
+        <p>{{ loadError }}</p>
+        <button type="button" class="board-button" @click="emit('refresh')">
+          重试
+        </button>
+      </div>
+      <p v-else-if="loading" class="board-panel board-status" role="status">
+        正在汇总薪酬数据…
+      </p>
+      <template v-else>
+        <div class="board-section-heading">
+          <h2>区间汇总</h2>
+          <p>
+            {{ rangeLabel }} · {{ totals.recordedMonths }} /
+            {{ coverage }} 个月有工资记录
+          </p>
+        </div>
+        <div class="board-metrics">
+          <article
+            v-for="item in metrics"
+            :key="item.label"
+            class="board-panel board-metric"
+          >
+            <component
+              :is="item.icon"
+              class="metric-icon"
+              :class="item.tint"
+              :size="34"
+              aria-hidden="true"
+            />
+            <div>
+              <h3>{{ item.label }}</h3>
+              <strong>{{
+                item.value === null
+                  ? '—'
+                  : item.count
+                    ? item.value.toLocaleString('zh-CN')
+                    : currency(item.value)
+              }}</strong>
+            </div>
+          </article>
+        </div>
+
+        <section class="board-panel board-trend">
+          <div class="board-card-heading">
+            <div>
+              <h2>薪酬趋势</h2>
+              <p>{{ rangeLabel }} · {{ periods.length }} 个统计期间</p>
+            </div>
+            <div class="board-grain" role="group" aria-label="统计粒度">
+              <button
+                v-for="item in grains"
+                :key="item.value"
+                :aria-pressed="grain === item.value"
+                type="button"
+                @click="grain = item.value"
+              >
+                {{ item.label }}
+              </button>
+            </div>
+          </div>
+          <PayrollDashboardTrend
+            :grain="grain"
+            :points="periods"
+            @select-period="selectPeriod"
+          />
+          <p v-if="!totals.recordedMonths" class="trend-note" role="status">
+            当前条件下暂无工资记录，可调整日期或组织范围。
+          </p>
+        </section>
+
+        <section ref="details" class="board-breakdown" tabindex="-1">
+          <div class="board-section-heading">
+            <h2>分析明细</h2>
+            <button
+              v-if="focusedPeriod"
+              type="button"
+              class="board-button"
+              @click="selectedPeriod = ''"
+            >
+              {{ focusedPeriod.label }} · 返回全区间
+            </button>
+            <p v-else>可在趋势图或期间明细中选择具体期间</p>
+          </div>
+          <PayrollDashboardBreakdown
+            v-model:dimension="dimension"
+            :scope-label="scopeLabel"
+            :rankings="rankings"
+            :composition="composition"
+            :pay-before-employer="detailTotals.cashGross"
+            :employer-contribution="detailTotals.employer"
+            @select-group="selectGroup"
+          />
+        </section>
+
+        <section v-if="employeeKey" class="board-panel board-report">
+          <div class="board-card-heading">
+            <div>
+              <h2>员工薪资记录</h2>
+              <p>{{ scopeLabel }}</p>
+            </div>
+          </div>
+          <PayrollReportTable
+            :columns="employeeColumns"
+            :rows="employeesInPeriod"
+            empty="当前范围内暂无该员工的工资记录。"
+            action="查看工资明细"
+            @select="openEmployee"
+          />
+        </section>
+
+        <section class="board-panel board-report">
+          <div class="board-card-heading">
+            <div>
+              <h2>期间明细</h2>
+              <p>
+                变化率按相同月份比较，缺少可比记录时显示「—」。跨月人数按各月核算人数累加。
+              </p>
+            </div>
+          </div>
+          <PayrollReportTable
+            :columns="periodColumns"
+            :rows="periodTable"
+            empty="当前范围内暂无期间记录。"
+            action="分析本期"
+            @select="selectPeriod"
+          />
+        </section>
+      </template>
+    </template>
+  </div>
+</template>
+
+<style scoped src="./dashboard.css"></style>
+
+<style scoped>
+.employee-filter :deep(.ant-select-selector) {
+  min-height: 34px;
+}
+</style>

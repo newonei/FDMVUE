@@ -1,6 +1,5 @@
 import type { BpmTaskApi } from '#/api/bpm/task';
 import type { ApprovalTask } from '#/api/fdmplatform/approval-inbox';
-import type { PortalSummary } from '#/api/fdmplatform/portal';
 
 import { describe, expect, it } from 'vitest';
 
@@ -33,7 +32,7 @@ describe('home model', () => {
         { count: 0, key: 'draft', preview: '' },
         { count: 5, key: 'history', preview: '' },
       ],
-    } as unknown as PortalSummary;
+    };
     const items = portalItems('trade', summary);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ count: 2, group: 'business', source: '外贸', title: '回款待确认' });
@@ -54,7 +53,7 @@ describe('home model', () => {
     );
     const business = portalItems('finance', {
       todos: [{ count: 1, key: 'request', preview: '' }],
-    } as unknown as PortalSummary);
+    });
     const sorted = sortWork([...business, ...bpm, ...approvals]);
     expect(sorted.map((item) => item.key)).toEqual(['approval-late', 'bpm-old', 'bpm-new', 'finance-request']);
     expect(sorted[0]!.wait?.text).toBe('已超时');
@@ -74,10 +73,10 @@ describe('home model', () => {
     );
     const finance = portalItems('finance', {
       todos: [{ count: 35, key: 'receipt', preview: '' }],
-    } as unknown as PortalSummary);
+    });
     const trade = portalItems('trade', {
       todos: [{ count: 2, key: 'receipt', preview: '' }],
-    } as unknown as PortalSummary);
+    });
     const sections = groupWork([...trade, ...finance, ...approvals], 5);
     expect(sections.map((section) => section.key)).toEqual(['approval', 'finance', 'trade']);
     expect(sections[0]!.total).toBe(5);

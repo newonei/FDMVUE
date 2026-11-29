@@ -7,14 +7,20 @@ import { unmountGlobalLoading } from '@vben/utils';
 
 import { overridesPreferences, preferencesExtension } from './preferences';
 import { resolveLegacyRoutePath } from './router/legacy-route-redirects';
+import {
+  finishStartup,
+  reportStartupFailure,
+  setStartupStage,
+} from './utils/startup-state';
 import { captureWorkbenchLogin } from './utils/workbench-login';
-
-captureWorkbenchLogin(window);
 
 /**
  * 应用初始化完成之后再进行页面加载渲染
  */
 async function initApplication() {
+  setStartupStage('preferences');
+  captureWorkbenchLogin(window);
+
   // name用于指定项目唯一标识
   // 用于区分不同项目的偏好设置以及存储数据的key前缀以及其他一些需要隔离的数据
   const env = import.meta.env.PROD ? 'prod' : 'dev';
@@ -54,11 +60,18 @@ async function initApplication() {
 
   // 启动应用并挂载
   // vue应用主要逻辑及视图
+  setStartupStage('bootstrap');
   const { bootstrap } = await import('./bootstrap');
   await bootstrap(namespace);
 
   // 移除并销毁loading
+  finishStartup();
   unmountGlobalLoading();
 }
 
-initApplication();
+void initApplication().catch((error: unknown) => {
+  reportStartupFailure('initialization');
+  if (import.meta.env.DEV) {
+    console.error('[FDM startup] Application initialization failed', error);
+  }
+});

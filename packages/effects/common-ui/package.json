@@ -25,6 +25,10 @@
     "./es/loading": {
       "types": "./src/components/loading/index.ts",
       "default": "./src/components/loading/index.ts"
+    },
+    "./es/verification": {
+      "types": "./src/components/captcha/verification/index.ts",
+      "default": "./src/components/captcha/verification/index.ts"
     }
   },
   "dependencies": {

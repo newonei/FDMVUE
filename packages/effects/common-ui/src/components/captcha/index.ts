@@ -6,4 +6,4 @@ export { default as SliderRotateCaptcha } from './slider-rotate-captcha/index.vu
 export { default as SliderTranslateCaptcha } from './slider-translate-captcha/index.vue';
 export type * from './types';
 
-export { default as Verification } from './verification/index.vue';
+export { Verification } from './verification/async';

@@ -35,6 +35,7 @@ import DeliveryModal from './modules/delivery-modal.vue';
 import ExceptionLedger from './modules/exception-ledger.vue';
 import ItemProductionConfigModal from './modules/item-production-config-modal.vue';
 import OrderDetailModal from './modules/order-detail-modal.vue';
+import OrderFinishedStockBoard from './modules/order-finished-stock-board.vue';
 import OrderItemsTable from './modules/order-items-table.vue';
 import RestockLedger from './modules/restock-ledger.vue';
 import ScheduleModal from './modules/schedule-modal.vue';
@@ -51,7 +52,7 @@ import { dateText, num, ORDER_STATUS, remainingOrderItemQuantity, specText, time
  */
 defineOptions({ name: 'FdmGongchangProductionOrder' });
 
-type Tab = 'exception' | 'factory' | 'mine' | 'restock' | 'schedule' | 'tasks';
+type Tab = 'exception' | 'factory' | 'finished-stock' | 'mine' | 'restock' | 'schedule' | 'tasks';
 
 const { hasAccessByCodes } = useAccess();
 const canCreate = computed(() => hasAccessByCodes(['fdmgongchang:production-order:create']));
@@ -67,9 +68,11 @@ const focusManualPlanning = ref(false);
 const taskOrderNo = ref<string>();
 const shortageDispatchOpen = ref(false);
 const shortageDispatch = ref<ShortageDispatchSeed>();
+const finishedStockOrderId = ref<number>();
 
 function initialTab(): Tab {
   const want = route?.query?.tab;
+  if (want === 'finished-stock' && canHandle.value) return 'finished-stock';
   if (want === 'schedule' && canViewSchedule.value) return 'schedule';
   if (want === 'tasks' && canViewSchedule.value) return 'tasks';
   if (want === 'restock' && canViewSchedule.value) return 'restock';
@@ -259,7 +262,7 @@ async function loadRows() {
   const current = ++rowsVersion;
   if (!(await factory.whenActive())) return;
   if (current !== rowsVersion) return;
-  if (['exception', 'restock', 'schedule', 'tasks'].includes(tab.value)) return;
+  if (!isOrderTab.value) return;
   if (tab.value === 'factory' && (!factoryReady.value || noFactory.value)) return;
   loading.value = true;
   loadError.value = false;
@@ -356,6 +359,7 @@ async function switchFactory(id: number) {
   taskOrderNo.value = undefined;
   shortageDispatchOpen.value = false;
   shortageDispatch.value = undefined;
+  finishedStockOrderId.value = undefined;
   ++configRefreshVersion;
   expandedOrderIds.value = [];
   factory.select(id);
@@ -397,6 +401,13 @@ function openOrder(id: number, focusFulfillment = false) {
   detailOrderId.value = id;
   detailFocusFulfillment.value = focusFulfillment;
   orderDetailOpen.value = true;
+}
+
+function openFinishedStock(id: number) {
+  if (!canHandle.value) return;
+  orderDetailOpen.value = false;
+  finishedStockOrderId.value = id;
+  tab.value = 'finished-stock';
 }
 
 function openOrderTasks(orderNo: string) {
@@ -524,6 +535,7 @@ function progressPercent(o: Api.Order) {
               <Tag v-if="pendingCount > 0" class="ml-1" color="orange">{{ pendingCount }} 待接单</Tag>
             </template>
           </Tabs.TabPane>
+          <Tabs.TabPane v-if="canHandle" key="finished-stock" tab="成品库存看板" />
           <Tabs.TabPane v-if="canViewSchedule" key="tasks" tab="任务管理" />
           <Tabs.TabPane v-if="canViewSchedule" key="schedule" tab="辅助排单 / 历史方案" />
           <Tabs.TabPane v-if="canViewSchedule" key="restock" tab="补库台账" />
@@ -534,6 +546,14 @@ function progressPercent(o: Api.Order) {
         <Result v-if="tab !== 'mine' && noFactory" status="info" title="你的账号还不属于任何工厂">
           <template #subTitle>接单、排单只能处理自己所在工厂的单。</template>
         </Result>
+        <template v-else-if="tab === 'finished-stock'">
+          <OrderFinishedStockBoard
+            v-if="canHandle && factory.factoryId.value !== null"
+            :key="factory.factoryId.value"
+            v-model:order-id="finishedStockOrderId"
+            :factory-id="factory.factoryId.value"
+          />
+        </template>
         <template v-else-if="tab === 'schedule'">
           <ScheduleBoard
             v-if="factory.factoryId.value !== null"
@@ -728,6 +748,7 @@ function progressPercent(o: Api.Order) {
                   <Button size="small" :type="tab === 'factory' && canHandle && record.status === 'SUBMITTED' ? 'primary' : 'link'" @click="openOrder(record.id)">
                     {{ tab === 'factory' && record.status === 'SUBMITTED' ? '去接单' : '查看' }}
                   </Button>
+                  <Button v-if="tab === 'factory' && canHandle" size="small" type="link" @click="openFinishedStock(record.id)">成品库存</Button>
                   <Button v-if="tab === 'factory' && canHandle && ['SUBMITTED', 'ACCEPTED'].includes(record.status)" size="small" type="link" :aria-expanded="expandedOrderIds.includes(record.id)" @click="toggleOrderItems(record.id)">产品参数</Button>
                   <Button v-if="tab === 'factory' && canHandle && record.status === 'ACCEPTED' && record.batchRouteEditable" size="small" type="link" @click="batchRouteOrder = record as Api.Order">批量修改工艺</Button>
                   <Button
@@ -790,6 +811,7 @@ function progressPercent(o: Api.Order) {
         @changed="onChanged"
         @copy="copyOrder"
         @dispatch-shortage="openShortageDispatch"
+        @finished-stock="openFinishedStock"
         @plan-shortage="openShortagePlanning"
         @view-tasks="openOrderTasks"
       />

@@ -18,7 +18,7 @@ import { handleTree, isHttpUrl } from '@vben/utils';
 import { z } from '#/adapter/form';
 import { getMenuList } from '#/api/system/menu';
 import { $t } from '#/locales';
-import { componentKeys } from '#/router/routes';
+import { componentKeys } from '#/router/routes/component-keys';
 
 /** 新增/修改的表单 */
 export function useFormSchema(): VbenFormSchema[] {

@@ -64,6 +64,7 @@ const emit = defineEmits<{
   changed: [];
   copy: [order: Api.Order];
   dispatchShortage: [seed: ShortageDispatchSeed];
+  finishedStock: [orderId: number];
   planShortage: [];
   viewTasks: [orderNo: string];
 }>();
@@ -455,6 +456,9 @@ function producedQty(item: Api.Item) {
         <Tag v-if="status" :color="status.color" class="m-0">{{ status.label }}</Tag>
         <Tag v-if="fromRestock" class="m-0" color="purple">补库</Tag>
         <span v-if="order?.factoryName" class="text-sm font-normal text-muted-foreground">{{ order.factoryName }}</span>
+        <Button v-if="order && mode === 'factory' && canHandleOrder" :disabled="detailBusy" size="small" type="link" @click="emit('finishedStock', order.id)">
+          成品库存看板
+        </Button>
       </div>
     </template>
     <Spin :spinning="loading">

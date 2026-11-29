@@ -3,7 +3,7 @@ import type { NotificationItem } from '@vben/layouts';
 
 import type { SystemTenantApi } from '#/api/system/tenant';
 
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 
 import { useAccess } from '@vben/access';
 import { AuthenticationLoginExpiredModal } from '@vben/common-ui';
@@ -33,9 +33,12 @@ import { UploadTaskPanel } from '#/components/upload-task';
 import { $t } from '#/locales';
 import { router } from '#/router';
 import { useAuthStore } from '#/store';
-import LoginForm from '#/views/_core/authentication/login.vue';
 import { useOrderBoardShortageBadge } from '#/views/fdmgongchang/order-board/shortage-badge';
 import FmsAccountSetSwitch from '#/views/fms/components/account-set/account-set-switch.vue';
+
+const LoginForm = defineAsyncComponent(
+  () => import('#/views/_core/authentication/login.vue'),
+);
 
 const userStore = useUserStore();
 const authStore = useAuthStore();

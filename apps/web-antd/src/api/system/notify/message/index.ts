@@ -1,6 +1,15 @@
 import type { PageParam, PageResult } from '@vben/request';
 
+import { useAccessStore } from '@vben/stores';
+
 import { requestClient } from '#/api/request';
+
+const pendingUnreadCounts = new Map<string, Promise<number>>();
+
+function unreadCountScope() {
+  const { accessToken, tenantId, visitTenantId } = useAccessStore();
+  return JSON.stringify([accessToken, tenantId, visitTenantId]);
+}
 
 export namespace SystemNotifyMessageApi {
   /** 站内信消息信息 */
@@ -37,19 +46,27 @@ export function getMyNotifyMessagePage(params: PageParam) {
 }
 
 /** 批量标记已读 */
-export function updateNotifyMessageRead(ids: number[]) {
-  return requestClient.put(
+export async function updateNotifyMessageRead(ids: number[]) {
+  const scope = unreadCountScope();
+  const result = await requestClient.put(
     '/system/notify-message/update-read',
     {},
     {
       params: { ids },
     },
   );
+  pendingUnreadCounts.delete(scope);
+  return result;
 }
 
 /** 标记所有站内信为已读 */
-export function updateAllNotifyMessageRead() {
-  return requestClient.put('/system/notify-message/update-all-read');
+export async function updateAllNotifyMessageRead() {
+  const scope = unreadCountScope();
+  const result = await requestClient.put(
+    '/system/notify-message/update-all-read',
+  );
+  pendingUnreadCounts.delete(scope);
+  return result;
 }
 
 /** 获取当前用户的最新站内信列表 */
@@ -61,5 +78,17 @@ export function getUnreadNotifyMessageList() {
 
 /** 获得当前用户的未读站内信数量 */
 export function getUnreadNotifyMessageCount() {
-  return requestClient.get<number>('/system/notify-message/get-unread-count');
+  const scope = unreadCountScope();
+  const pending = pendingUnreadCounts.get(scope);
+  if (pending) return pending;
+
+  const request = requestClient
+    .get<number>('/system/notify-message/get-unread-count')
+    .finally(() => {
+      if (pendingUnreadCounts.get(scope) === request) {
+        pendingUnreadCounts.delete(scope);
+      }
+    });
+  pendingUnreadCounts.set(scope, request);
+  return request;
 }

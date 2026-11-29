@@ -146,8 +146,9 @@ export function searchPayrollEmployees(
 }
 
 export function getPayrollEmployeeMonths(
-  params: PayrollMonthRange &
-    PayrollYearRange & { employeeKey: string; region?: string },
+  params: PayrollAnalyticsScope &
+    PayrollMonthRange &
+    PayrollYearRange & { employeeKey: string },
 ) {
   return requestClient.get<PayrollEmployeeMonth[]>(
     `${base}/analytics/employee-months`,
@@ -158,7 +159,7 @@ export function getPayrollEmployeeMonths(
 export function getPayrollMonthlyAnalytics(
   params: PayrollAnalyticsScope &
     PayrollMonthRange &
-    PayrollYearRange & { keyword?: string },
+    PayrollYearRange & { employeeKey?: string; keyword?: string },
 ) {
   return requestClient.get<PayrollMonthlyAnalytics[]>(
     `${base}/analytics/monthly`,
@@ -168,7 +169,11 @@ export function getPayrollMonthlyAnalytics(
 
 export function getPayrollDepartmentMonths(
   params: PayrollAnalyticsScope &
-    PayrollMonthRange & { keyword?: string; year?: number },
+    PayrollMonthRange & {
+      employeeKey?: string;
+      keyword?: string;
+      year?: number;
+    },
 ) {
   return requestClient.get<PayrollDepartmentMonth[]>(
     `${base}/analytics/departments`,

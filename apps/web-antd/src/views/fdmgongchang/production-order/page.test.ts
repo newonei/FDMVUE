@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   fillGet: vi.fn(),
   fillSubmit: vi.fn(),
   factoryPage: vi.fn(),
+  finishedStockBoard: vi.fn(),
   get: vi.fn(),
   getPurchaseSheet: vi.fn().mockResolvedValue({ order: { lines: [] }, details: {} }),
   getRouteOptions: vi.fn().mockResolvedValue(routeOptions),
@@ -78,6 +79,7 @@ vi.mock('#/api/fdmgongchang/production-order', () => ({
   getProductCategories: vi.fn().mockResolvedValue(['TPE瑜伽垫', '辅料']),
   submitDemandFill: mocks.fillSubmit,
   getFactoryProductionOrders: mocks.factoryPage,
+  getOrderFinishedStockBoard: mocks.finishedStockBoard,
   getMyProductionOrders: mocks.myPage,
   getOrderableFactories: mocks.factories,
   getProductionOrder: mocks.get,
@@ -308,7 +310,55 @@ describe('production order page', () => {
     expect(document.body.textContent).toContain(order.orderNo);
   });
 
+  it('opens the selected order inventory board and separates warehouse stock from final-stage coverage', async () => {
+    mocks.perms.splice(0, mocks.perms.length, 'fdmgongchang:production-order:handle');
+    const current: Api.Order = {
+      ...order,
+      status: 'ACCEPTED',
+      statusLabel: '生产中',
+      items: [
+        { ...order.items[0]!, ...confirmedParameters, completedQuantity: 4, deliveryStage: 'PACKED', productCode: 'PINK-01', quantity: 10 },
+        { ...order.items[0]!, id: 92, color: '灰', deliveryStage: 'PACKED', productCode: 'GRAY-02', productId: 'p2', quantity: 5 },
+      ],
+    };
+    mocks.factoryPage.mockResolvedValue({ list: [current], total: 1 });
+    mocks.finishedStockBoard.mockResolvedValue({
+      warehouseName: '黄石成品仓',
+      order: current,
+      warehouseStocks: [{ quantity: 20, skuId: 'p1', unit: '条' }],
+      matches: [
+        { itemId: 91, lines: [
+          { covers: 2, nextProcesses: [], source: 'STOCK', stage: 'PACKED' },
+          { covers: 1, nextProcesses: [], source: 'OWN', stage: 'PACKED' },
+          { covers: 5, nextProcesses: ['包装'], source: 'STOCK', stage: 'PUNCHED' },
+          { covers: 5, nextProcesses: [], source: 'TASK', stage: 'PACKED' },
+        ] },
+        { itemId: 92, lines: [], pending: '请确认生产规格' },
+      ],
+    });
+    unmount = mount();
+    await flush();
+    button('成品库存').click();
+    await flush();
+
+    expect(mocks.finishedStockBoard).toHaveBeenCalledWith(current.id, current.factoryId);
+    const board = document.querySelector<HTMLElement>('[aria-label="订单成品库存看板"]')!;
+    const details = [...board.querySelectorAll('tbody tr')];
+    const pink = details.find((row) => row.textContent?.includes('PINK-01'))!;
+    expect([...pink.querySelectorAll('td')].map((cell) => cell.textContent?.trim())).toEqual([
+      '183 × 61 × 0.6 cm粉', '10 条', '4', '6', '20 条', '3', '3', '成品不足',
+    ]);
+    expect(board.textContent).toContain('请确认生产规格');
+    expect(board.textContent).toContain('黄石成品仓');
+
+    fillInput(board.querySelector<HTMLInputElement>('input[aria-label="搜索订单明细"]')!, '灰');
+    await flush();
+    expect(board.querySelector('tbody')?.textContent).toContain('GRAY-02');
+    expect(board.querySelector('tbody')?.textContent).not.toContain('PINK-01');
+  });
+
   it('adds products from the catalog in bulk and keeps per-line route and order validation', async () => {
+    mocks.perms.splice(0, mocks.perms.length, 'fdmgongchang:production-order:create', 'fdmgongchang:production-order:handle');
     mocks.factories.mockResolvedValue([{ code: 'HBFDM', deptId: 118, id: 1, name: '黄石工厂' }]);
     mocks.myPage.mockResolvedValue({ list: [], total: 0 });
     mocks.factoryPage.mockResolvedValue({ list: [order], total: 1 });

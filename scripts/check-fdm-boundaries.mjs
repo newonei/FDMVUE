@@ -307,6 +307,15 @@ function verifyRuntimeDisablement() {
       'utf8',
     ),
   );
+  const componentKeys = withoutComments(
+    readFileSync(
+      resolve(
+        repositoryRoot,
+        'apps/web-antd/src/router/routes/component-keys.ts',
+      ),
+      'utf8',
+    ),
+  );
   const menuFilter = withoutComments(
     readFileSync(
       resolve(
@@ -331,7 +340,7 @@ function verifyRuntimeDisablement() {
     if (!access.includes(`!../views/${segment}/**/*.vue`)) {
       problems.push(`dynamic page map does not exclude ${segment}`);
     }
-    if (!routes.includes(`!../../views/${segment}/**/*.vue`)) {
+    if (!componentKeys.includes(`!../../views/${segment}/**/*.vue`)) {
       problems.push(`component key map does not exclude ${segment}`);
     }
     if (!routerHelper.includes(`!../views/${segment}/**/*.{vue,tsx}`)) {

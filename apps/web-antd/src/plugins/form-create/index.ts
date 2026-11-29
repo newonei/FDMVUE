@@ -2,7 +2,6 @@ import type { App } from 'vue';
 
 import formCreate from '@form-create/ant-design-vue';
 import install from '@form-create/ant-design-vue/auto-import';
-import FcDesigner from '@form-create/antd-designer';
 // 👇使用 form-create 需额外全局引入 ant-design-vue 组件
 import {
   Alert,
@@ -33,14 +32,20 @@ import {
 } from 'ant-design-vue';
 
 // ======================= 自定义组件 =======================
-import { useApiSelect } from '#/components/form-create';
 import AreaSelect from '#/components/form-create/components/area-select.vue';
 import DeptSelect from '#/components/form-create/components/dept-select.vue';
 import DictSelect from '#/components/form-create/components/dict-select.vue';
 import IframeComponent from '#/components/form-create/components/iframe.vue';
+import { useApiSelect } from '#/components/form-create/components/use-api-select';
 import { useImagesUpload } from '#/components/form-create/components/use-images-upload';
-import { Tinymce } from '#/components/tinymce';
+import {
+  AsyncTinymce,
+  tinymceFormComponentName,
+} from '#/components/tinymce/async';
 import { FileUpload, ImageUpload } from '#/components/upload';
+
+// Register the designer's saved-form controls without importing its editing UI.
+import '@form-create/antd-designer/dist/components.es.js';
 
 const UserSelect = useApiSelect({
   name: 'UserSelect',
@@ -83,12 +88,13 @@ const components = [
   ApiSelect,
   ImagesUpload,
   DictSelect,
-  Tinymce,
   ImageUpload,
   FileUpload,
   IframeComponent,
   AreaSelect,
 ];
+
+formCreate.use(install);
 
 // 参考 https://www.form-create.com/v3/ant-design-vue/auto-import 文档
 export function setupFormCreate(app: App) {
@@ -96,7 +102,8 @@ export function setupFormCreate(app: App) {
     app.component(component.name as string, component);
   });
   app.component('AMessage', message);
-  formCreate.use(install);
-  app.use(formCreate);
-  app.use(FcDesigner);
+  app.component(tinymceFormComponentName, AsyncTinymce);
+  if (!app.component('FormCreate')) {
+    app.use(formCreate);
+  }
 }

@@ -6,7 +6,8 @@ import type { AuthApi } from '#/api/core/auth';
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { AuthenticationLogin, Verification, z } from '@vben/common-ui';
+import { AuthenticationLogin, z } from '@vben/common-ui';
+import { Verification } from '@vben/common-ui/es/verification';
 import { isCaptchaEnable, isTenantEnable } from '@vben/hooks';
 import { $t } from '@vben/locales';
 import { preferences } from '@vben/preferences';

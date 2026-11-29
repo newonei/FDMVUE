@@ -13,6 +13,7 @@ import {
 } from '@vben/utils';
 
 import { BasicLayout, IFrameView } from '#/layouts';
+import { markFormCreateRoutes } from '#/plugins/form-create/routes';
 
 import { filterDisabledOfficialBusinessMenus } from './disabled-official-business-menus';
 import { enableDepartmentPageCache } from './fdm-department-cache';
@@ -65,6 +66,7 @@ async function generateAccess(options: GenerateMenuAndRoutesOptions) {
           ),
         ),
       );
+      markFormCreateRoutes(menuRoutes);
       const clientConfig = menuRoutes.find(
         (route) => route.path === '/client-config',
       );

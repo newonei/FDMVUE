@@ -78,11 +78,13 @@ function loadLocalesMapFromDir(
   // Convert raw locale data into async import functions
   for (const [locale, files] of Object.entries(localesRaw)) {
     localesMap[locale] = async () => {
-      const messages: Record<string, any> = {};
-      for (const [fileName, importFn] of Object.entries(files)) {
-        messages[fileName] = ((await importFn()) as any)?.default;
-      }
-      return { default: messages };
+      const messages = await Promise.all(
+        Object.entries(files).map(
+          async ([fileName, importFn]) =>
+            [fileName, ((await importFn()) as any)?.default] as const,
+        ),
+      );
+      return { default: Object.fromEntries(messages) };
     };
   }
 

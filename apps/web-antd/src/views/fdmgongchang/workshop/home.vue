@@ -6,7 +6,6 @@ import type { WorkshopOrder } from './order-model';
 
 import type { FdmgongchangFactoryApi } from '#/api/fdmgongchang/factory';
 import type { FdmgongchangScheduleApi as ScheduleApi } from '#/api/fdmgongchang/schedule';
-import type { FdmgongchangStageStockApi as StockApi } from '#/api/fdmgongchang/stage-stock';
 import type { FdmgongchangWorkbenchApi as Api } from '#/api/fdmgongchang/workbench';
 
 import { computed, nextTick, reactive, ref, watch } from 'vue';
@@ -18,7 +17,7 @@ import { buildUUID } from '@vben/utils';
 import { Alert, AutoComplete, Button, Input, InputNumber, message, Modal, Progress, Select, Table, Tag } from 'ant-design-vue';
 
 import { reassignScheduleTasks, updateScheduleTaskDeadlineDate, updateScheduleTasksWorkDate, updateScheduleTaskWorkDate } from '#/api/fdmgongchang/schedule';
-import { batchReportWorkbenchTasks, getWorkbenchBatchOptions, getWorkbenchMates, getWorkbenchStock } from '#/api/fdmgongchang/workbench';
+import { batchReportWorkbenchTasks, getWorkbenchBatchOptions, getWorkbenchMates } from '#/api/fdmgongchang/workbench';
 
 import DispatchWageCheck from '../schedule/modules/dispatch-wage-check.vue';
 import TaskMaterials from '../schedule/modules/task-materials.vue';
@@ -91,19 +90,15 @@ interface Draft extends LaminationReportDraft {
   taskVersion: string;
   boardItemCode?: string;
   foldingType: string;
-  materials: Partial<Record<number, number>>;
   operatorUserId?: number;
+  sliceBoardQuantity?: number;
   sliceGoodEdited?: boolean;
-  unassignedBoards?: number;
 }
 const drafts = reactive<Record<number, Draft>>({});
 const boardOptions = reactive<Record<number, Api.BatchOptions>>({});
 const boardLoading = reactive<Record<number, boolean>>({});
 const boardErrors = reactive<Record<number, string>>({});
-const materialOptions = reactive<Record<number, StockApi.Stock[]>>({});
-const materialLoading = reactive<Record<number, boolean>>({});
-const materialErrors = reactive<Record<number, string>>({});
-const materialStockIds = reactive<Record<number, number[]>>({});
+const maxSliceBoards = 999_999_999;
 const foldingOptions = ['二折', '三折', '四折', '六折', '八折', '十折', '十二折'].map((value) => ({ value }));
 const reportingEnded = (task: ScheduleApi.Task) => task.status === 'DONE' || task.status === 'CLOSED' || task.completedBySupplement === true;
 const canReport = (task: ScheduleApi.Task) => !!process.value && !reportingEnded(task) && !task.activeOrderId && !submittedIds.value.includes(task.id);
@@ -195,7 +190,8 @@ function remainingReportQuantity(task: ScheduleApi.Task, planned: unknown) {
 }
 function taskDraft(task: ScheduleApi.Task): Draft {
   const taskVersion = JSON.stringify([task.quantity, task.actualQuantity, task.defectQuantity ?? 0,
-    task.sliceBoardYield, task.output, task.inputs, task.workerIds, task.activeOrderId, task.status, task.completedBySupplement, task.actualBatchAvailable]);
+    task.sliceBoardYield, task.sliceIssuedBoardQuantity, task.output, task.inputs, task.workerIds, task.activeOrderId, task.orderCount,
+    task.status, task.completedBySupplement, task.actualBatchAvailable]);
   const existing = drafts[task.id];
   if (existing?.taskVersion === taskVersion) return existing;
   const quantity = toNumber(task.quantity) ?? 0;
@@ -204,83 +200,48 @@ function taskDraft(task: ScheduleApi.Task): Draft {
     taskVersion,
     attrs: task.output?.attrs ?? {},
     goodQuantity: reportingEnded(task) || task.process === 'MIX' ? undefined : remainingReportQuantity(task, planned),
-    defectQuantity: 0, foldingType: task.output?.foldingType?.trim() ?? '', materials: {},
+    defectQuantity: 0, foldingType: task.output?.foldingType?.trim() ?? '',
     operatorUserId: (task.workerIds ?? '').split(',').filter(Boolean).length === 1 ? Number(task.workerIds) : undefined,
+    sliceBoardQuantity: defaultSliceBoards(task),
   };
   if (task.process === 'LAMINATE') laminationLayers(draft);
   drafts[task.id] = draft;
   return drafts[task.id]!;
 }
 
-async function loadMaterialOptions(task: ScheduleApi.Task) {
-  if (materialLoading[task.id]) return;
-  const version = contextVersion;
-  materialLoading[task.id] = true;
-  materialErrors[task.id] = '';
-  try {
-    const result = await getWorkbenchStock('BOARD', task.id);
-    if (version !== contextVersion) return;
-    materialOptions[task.id] = result.list.filter((stock) => Number(stock.quantity) > 0);
-  } catch (error) {
-    if (version === contextVersion) materialErrors[task.id] = businessError(error).msg;
-  } finally {
-    if (version === contextVersion) materialLoading[task.id] = false;
-  }
-}
-
-function actualMaterialOptions(task: ScheduleApi.Task) {
-  return (materialOptions[task.id] ?? []).map((stock) => ({
-    label: [stock.batchNo, stock.itemCode, `在库 ${formatQty(stock.quantity)} 张`].filter(Boolean).join(' · '),
-    value: stock.id,
-  }));
-}
-
-function updateMaterialSelection(task: ScheduleApi.Task, ids: number[]) {
-  const previous = materialStockIds[task.id] ?? [];
-  const draft = taskDraft(task);
-  const quantities = draft.materials;
-  if (previous.length === 1 && ids.length === 0) draft.unassignedBoards = quantities[previous[0]!];
-  if (previous.length === 0 && ids.length === 1) {
-    quantities[ids[0]!] = draft.unassignedBoards;
-    draft.unassignedBoards = undefined;
-  }
-  materialStockIds[task.id] = ids;
-  for (const id of Object.keys(quantities).map(Number)) {
-    if (!ids.includes(id)) Reflect.deleteProperty(quantities, id);
-  }
-}
-
-function materialLabel(task: ScheduleApi.Task, id: number) {
-  const stock = materialOptions[task.id]?.find((item) => item.id === id);
-  return stock?.batchNo ?? stock?.itemCode ?? `批次 ${id}`;
-}
-
 function plannedSliceBoards(task: ScheduleApi.Task) {
-  return (task.inputs ?? []).filter((input) => input.stage === 'BOARD')
-    .reduce((total, input) => total + (toNumber(input.quantity) ?? 0), 0);
+  let total = 0;
+  for (const input of task.inputs ?? []) {
+    if (input.stage !== 'BOARD') continue;
+    const quantity = toNumber(input.quantity);
+    if (quantity === undefined || quantity <= 0) return 0;
+    total += quantity;
+  }
+  return roundQty(total);
+}
+
+function defaultSliceBoards(task: ScheduleApi.Task) {
+  if (task.process !== 'SLICE') return undefined;
+  const planned = plannedSliceBoards(task);
+  if (!Number.isInteger(planned) || planned <= 0 || planned > maxSliceBoards) return undefined;
+  const issued = toNumber(task.sliceIssuedBoardQuantity);
+  if (issued === undefined) {
+    const hasHistory = (task.orderCount ?? 0) > 0 || (toNumber(task.actualQuantity) ?? 0) > 0 || (toNumber(task.defectQuantity) ?? 0) > 0;
+    return hasHistory ? undefined : planned;
+  }
+  // 历史按比例扣料可能带小数，本次只领整张板材。
+  const remaining = Math.ceil(roundQty(planned - issued));
+  return issued >= 0 && remaining > 0 ? remaining : undefined;
 }
 
 function sliceBoardCapacity(task: ScheduleApi.Task) {
   const output = task.output?.attrs;
-  if (!output) return undefined;
-  const draft = taskDraft(task);
-  const ids = materialStockIds[task.id] ?? [];
-  if (ids.length === 0) {
-    if (!draft.unassignedBoards) return undefined;
-    const rates = (task.inputs ?? []).filter((input) => input.stage === 'BOARD')
-      .map((input) => slicePerBoard(input.attrs ?? {}, output));
-    const rate = rates[0];
-    return rate && rates.every((value) => value === rate) ? draft.unassignedBoards * rate : undefined;
-  }
-  let capacity = 0;
-  for (const id of ids) {
-    const quantity = draft.materials[id];
-    const stock = materialOptions[task.id]?.find((item) => item.id === id);
-    const rate = slicePerBoard(stock?.item ?? {}, output);
-    if (!quantity || !rate) return undefined;
-    capacity += quantity * rate;
-  }
-  return capacity;
+  const quantity = taskDraft(task).sliceBoardQuantity;
+  if (!output || !quantity) return undefined;
+  const rates = (task.inputs ?? []).filter((input) => input.stage === 'BOARD')
+    .map((input) => slicePerBoard(input.attrs ?? {}, output));
+  const rate = rates[0];
+  return rate && rates.every((value) => value === rate) ? quantity * rate : undefined;
 }
 
 function reportGoodQuantity(task: ScheduleApi.Task) {
@@ -365,12 +326,9 @@ async function batchReport() {
     if (props.process !== 'SLICE' && available !== undefined && (props.process === 'LAMINATE' ? good : good + defect) > available) {
       warning.value = `任务 #${task.id} 当前可领批次可做 ${formatQty(available)} ${task.unit ?? ''}，请调整报工数量或等上道报工后刷新。`; return;
     }
-    const materials = (materialStockIds[task.id] ?? []).map((stockId) => ({ stockId, quantity: Number(draft.materials[stockId] ?? 0) }));
-    if (props.process === 'SLICE' && (materials.length === 0 || materials.some((line) => !Number.isInteger(line.quantity) || line.quantity <= 0))) {
-      warning.value = `任务 #${task.id} 请选实际领用的板材批次，并填写本次实际使用张数。`; return;
-    }
-    if (props.process === 'SLICE' && materials.some((line) => line.quantity > Number(materialOptions[task.id]?.find((item) => item.id === line.stockId)?.quantity ?? 0))) {
-      warning.value = `任务 #${task.id} 实际使用张数超过该批次可用库存，请核对板材批次和数量。`; return;
+    const sliceBoardQuantity = draft.sliceBoardQuantity;
+    if (props.process === 'SLICE' && (!sliceBoardQuantity || !Number.isInteger(sliceBoardQuantity) || sliceBoardQuantity < 1 || sliceBoardQuantity > maxSliceBoards)) {
+      warning.value = `任务 #${task.id} 请填写本次实领板材张数。`; return;
     }
     const capacity = props.process === 'SLICE' ? sliceBoardCapacity(task) : undefined;
     if (capacity !== undefined && good + defect > capacity) {
@@ -386,7 +344,7 @@ async function batchReport() {
       ...(props.process === 'MIX' ? { boardItemCode: draft.boardItemCode } : {}),
       ...(props.process === 'FOLD' ? { foldingType: draft.foldingType.trim() } : {}),
       ...(props.process === 'LAMINATE' && draft.laminateLayers ? { laminateDefects: laminationDefects(draft) } : {}),
-      ...(props.process === 'SLICE' ? { materials } : {}),
+      ...(props.process === 'SLICE' ? { sliceBoardQuantity } : {}),
     });
   }
   const fingerprint = JSON.stringify({ process: props.process, rows });
@@ -400,11 +358,7 @@ async function batchReport() {
     const result = await batchReportWorkbenchTasks({ process: props.process, rows, requestId: request.value.requestId });
     if (version !== contextVersion) return;
     submittedIds.value.push(...rows.map((row) => row.taskId)); selectedIds.value = [];
-    for (const row of rows) {
-      Reflect.deleteProperty(drafts, row.taskId);
-      Reflect.deleteProperty(materialStockIds, row.taskId);
-      Reflect.deleteProperty(materialOptions, row.taskId);
-    }
+    for (const row of rows) Reflect.deleteProperty(drafts, row.taskId);
     request.value = undefined; message.success(`已完成 ${result.reported} 个任务的本次报工`);
     reportWarnings.value = result.warnings ?? [];
     emit('refresh');
@@ -420,9 +374,6 @@ watch([keyword, status], () => { pageNo.value = 1; });
 watch([() => props.factoryId, () => props.process], () => {
   contextVersion++; clearSelection(); expandedOrderKeys.value = []; request.value = undefined;
   submittedIds.value = []; reportWarnings.value = []; busy.value = false; pageNo.value = 1;
-  for (const record of [materialOptions, materialLoading, materialErrors, materialStockIds]) {
-    for (const key of Object.keys(record)) Reflect.deleteProperty(record, key);
-  }
   dispatchOpen.value = false; dispatchWorkers.value = []; operators.value = [];
   view.value = 'stock'; stockIssueOpen.value = false;
   for (const map of [drafts, boardOptions, boardLoading, boardErrors]) for (const key of Object.keys(map)) Reflect.deleteProperty(map, key);
@@ -464,6 +415,7 @@ const taskColumns = computed<TableColumnsType<ScheduleApi.Task>>(() => {
   const isLamination = props.process === 'LAMINATE';
   const output = { key: 'output', title: reportOutputTitle.value, width: 250 };
   return [
+    { key: 'focus', title: '成品要求', width: 320 },
     { key: 'task', title: '任务 / 产品', width: 190 },
     { key: 'operator', title: '实际生产 / 计件人员', width: 180 },
     ...(isLamination ? [{ key: 'color', title: '片材颜色', width: 165 }] : []),
@@ -471,8 +423,7 @@ const taskColumns = computed<TableColumnsType<ScheduleApi.Task>>(() => {
     { key: 'defect', title: isLamination ? '本次片材残次' : '本次残次品', width: 120 },
     ...(isLamination ? [output] : []),
     { key: 'progress', title: '计划 / 累计已报', width: isLamination ? 205 : 125 },
-    ...(props.process === 'SLICE' ? [{ key: 'sliceBoards', title: '领用板材数量', width: 205 }] : []),
-    { key: 'focus', title: '成品要求', width: 320 },
+    ...(props.process === 'SLICE' ? [{ key: 'sliceBoards', title: '领用板材数量', width: 150 }] : []),
     ...(isLamination ? [] : [output]),
   ];
 });
@@ -597,7 +548,7 @@ const mixOutputLines = (task: ScheduleApi.Task) => reportMixPlanLines(task).filt
         <div class="flex flex-wrap gap-2"><Input id="workshop-keyword" v-model:value="keyword" allow-clear class="w-64 max-w-full" placeholder="搜索订单、产品或任务编号" aria-label="搜索车间订单" /><Select id="workshop-status" v-model:value="status" :options="orderStatusOptions" class="w-40" aria-label="订单任务状态" /></div>
       </div>
       <div class="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded border border-primary/20 bg-background px-3 py-2 shadow-sm">
-        <div class="text-sm">已勾选 <strong class="text-base text-primary">{{ selectedIds.length }}</strong> 个任务<span class="ml-3 text-xs text-muted-foreground">{{ estimatedMix ? '代报请选实际生产人员，填写实点良品；已开工任务回原工序单报工。' : props.process === 'SLICE' ? '代报请选实际生产人员、实领板材批次并填张数；已领料任务从原工序单报工。' : '员工自报请先派工；主任代报须选实际人员，按任务用料比例自动领料。已领料任务请回原工序单报工。' }}</span></div>
+        <div class="text-sm">已勾选 <strong class="text-base text-primary">{{ selectedIds.length }}</strong> 个任务<span class="ml-3 text-xs text-muted-foreground">{{ estimatedMix ? '代报请选实际生产人员，填写实点良品；已开工任务回原工序单报工。' : props.process === 'SLICE' ? '代报请选择实际生产人员并填写实领板材张数。已领料任务请从原工序单报工。' : '员工自报请先派工；主任代报须选实际人员，按任务用料比例自动领料。已领料任务请回原工序单报工。' }}</span></div>
         <div class="flex gap-2"><Button :disabled="busy || !selectedIds.length" @click="clearSelection">取消勾选</Button><Button v-if="canDispatch" :disabled="busy || dispatchDisabled" @click="openDispatch">派给员工</Button><Button type="primary" :loading="busy" :disabled="!selectedIds.length" @click="batchReport">批量报工</Button></div>
       </div>
       <p v-if="canDispatch && selectedTasks.some((task) => !canAssign(task))" class="m-0 text-xs text-orange-600">已开过工序单的任务不能重新派工，请先核对原作业及剩余数量。</p>
@@ -653,7 +604,7 @@ v-model:expanded-row-keys="expandedOrderKeys" class="workshop-order-table" :colu
             <Table
               class="workshop-task-table" :columns="taskColumns" :data-source="order.tasks" :row-selection="selection(order as WorkshopOrder)"
               :custom-row="(task: WorkshopOrder['tasks'][number]) => ({ class: 'workshop-task-row', 'data-task-id': task.id, 'data-progress-color': task.progress.color })"
-              row-key="id" :pagination="false" :scroll="{ x: props.process === 'LAMINATE' ? 1600 : props.process === 'SLICE' ? 1560 : 1355 }" bordered size="small"
+              row-key="id" :pagination="false" :scroll="{ x: props.process === 'LAMINATE' ? 1600 : props.process === 'SLICE' ? 1505 : 1355 }" bordered size="small"
 >
               <template #bodyCell="{ column, record: task }">
                 <template v-if="column.key === 'task'">
@@ -739,43 +690,19 @@ v-model:expanded-row-keys="expandedOrderKeys" class="workshop-order-table" :colu
                 <template v-else-if="column.key === 'sliceBoards'">
                   <div v-if="plannedSliceBoards(task as ScheduleApi.Task) > 0" class="mb-1 text-xs text-muted-foreground">
                     计划 {{ formatQty(plannedSliceBoards(task as ScheduleApi.Task)) }} 张
+                    <span v-if="(toNumber(task.sliceIssuedBoardQuantity) ?? 0) > 0" class="whitespace-nowrap">· 已领 {{ formatQty(task.sliceIssuedBoardQuantity) }} 张</span>
                   </div>
                   <template v-if="canReport(task as ScheduleApi.Task)">
-                    <template v-if="materialStockIds[task.id]?.length">
-                      <label v-for="id in materialStockIds[task.id]" :key="id" class="mb-1 grid grid-cols-2 items-center gap-1 text-xs">
-                        <span class="break-all">{{ materialLabel(task as ScheduleApi.Task, id) }}</span>
-                        <InputNumber
-                          :id="`material-quantity-${order.key}-${task.id}-${id}`"
-                          :value="taskDraft(task as ScheduleApi.Task).materials[id]"
-                          :aria-label="`${materialLabel(task as ScheduleApi.Task, id)} 实际使用张数`"
-                          :disabled="!selected(task as ScheduleApi.Task) || busy" :min="1" :max="999999999"
-                          :precision="0" addon-after="张" placeholder="实领张数" size="small" class="!w-full"
-                          @update:value="taskDraft(task as ScheduleApi.Task).materials[id] = toNumber($event)"
-                        />
-                      </label>
-                    </template>
                     <InputNumber
-                      v-else :id="`slice-boards-${order.key}-${task.id}`"
-                      :value="taskDraft(task as ScheduleApi.Task).unassignedBoards"
+                      :id="`slice-boards-${order.key}-${task.id}`"
+                      :value="taskDraft(task as ScheduleApi.Task).sliceBoardQuantity"
                       :aria-label="`任务 ${task.id} 实际领用板材张数`"
-                      :disabled="!selected(task as ScheduleApi.Task) || busy" :min="1" :max="999999999"
+                      :disabled="!selected(task as ScheduleApi.Task) || busy" :min="1" :max="maxSliceBoards"
                       :precision="0" addon-after="张" placeholder="实领张数" size="small" class="!w-full"
-                      @update:value="taskDraft(task as ScheduleApi.Task).unassignedBoards = toNumber($event)"
+                      @update:value="taskDraft(task as ScheduleApi.Task).sliceBoardQuantity = toNumber($event)"
                     />
                     <div v-if="sliceBoardCapacity(task as ScheduleApi.Task) !== undefined" class="mt-1 text-xs font-medium text-primary" aria-live="polite">
                       预计可开 {{ formatQty(sliceBoardCapacity(task as ScheduleApi.Task)) }} 片
-                    </div>
-                    <Select
-                      v-if="selected(task as ScheduleApi.Task)" :id="`material-batches-${order.key}-${task.id}`"
-                      :value="materialStockIds[task.id] || []"
-                      :options="actualMaterialOptions(task as ScheduleApi.Task)" :loading="materialLoading[task.id]"
-                      :disabled="busy" aria-label="实际领用板材批次" class="mt-1 w-full" mode="multiple"
-                      :max-tag-count="1" option-filter-prop="label" placeholder="选择实际领用批次" size="small"
-                      @dropdown-visible-change="($event) => $event && loadMaterialOptions(task as ScheduleApi.Task)"
-                      @update:value="updateMaterialSelection(task as ScheduleApi.Task, $event as number[])"
-                    />
-                    <div v-if="materialErrors[task.id] && selected(task as ScheduleApi.Task)" class="mt-1 text-xs text-destructive">
-                      {{ materialErrors[task.id] }} <Button size="small" type="link" @click="loadMaterialOptions(task as ScheduleApi.Task)">重试</Button>
                     </div>
                   </template>
                 </template>

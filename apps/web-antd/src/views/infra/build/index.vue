@@ -89,28 +89,36 @@ function showTemplate() {
 
 /** 生成组件 */
 function makeTemplate() {
-  const rule = designer.value.getRule();
-  const opt = designer.value.getOption();
+  const asScriptString = (value: string) =>
+    JSON.stringify(value).replaceAll('<', String.raw`\u003c`);
+  const rule = asScriptString(formCreate.toJson(designer.value.getRule()));
+  const option = asScriptString(JSON.stringify(designer.value.getOption()));
   return `<template>
-    <form-create
+    <FormCreate
       v-model:api="fApi"
       :rule="rule"
       :option="option"
       @submit="onSubmit"
-    ></form-create>
+    />
   </template>
-  <script setup lang=ts>
-    const faps = ref(null)
-    const rule = ref('')
-    const option = ref('')
-    const init = () => {
-      rule.value = formCreate.parseJson('${formCreate.toJson(rule).replaceAll('\\', String.raw`\\`)}')
-      option.value = formCreate.parseJson('${JSON.stringify(opt, null, 2)}')
+  <script setup lang="ts">
+    import { getCurrentInstance, ref } from 'vue'
+    import FormCreate from '@form-create/ant-design-vue'
+    import install from '@form-create/ant-design-vue/auto-import'
+    import '@form-create/antd-designer/dist/components.es.js'
+
+    const app = getCurrentInstance()!.appContext.app
+    if (!app.component('FormCreate')) {
+      FormCreate.use(install)
+      app.use(FormCreate)
     }
-    const onSubmit = (formData) => {
-      //todo 提交表单
+    // 飞德慕自定义控件需复用目标应用的控件注册。
+    const fApi = ref()
+    const rule = ref(FormCreate.parseJson(${rule}))
+    const option = ref(JSON.parse(${option}))
+    function onSubmit(formData: Record<string, unknown>) {
+      // 提交表单数据
     }
-    init()
   <\/script>`;
 }
 

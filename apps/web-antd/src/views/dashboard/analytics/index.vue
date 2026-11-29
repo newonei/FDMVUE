@@ -32,7 +32,7 @@ import {
   getFdmDashboardPublishedNoticePage,
 } from '#/api/fdmdata/dashboard';
 import { getApprovalTasks } from '#/api/fdmplatform/approval-inbox';
-import { getPortalSummary } from '#/api/fdmplatform/portal';
+import { getPortalTodos } from '#/api/fdmplatform/portal';
 import { getNoticePage } from '#/api/system/notice';
 import {
   getUnreadNotifyMessageCount,
@@ -65,6 +65,8 @@ interface QuickEntry {
   title: string;
 }
 
+type WorkSource = 'approvalInbox' | 'bpm' | 'dingTalk' | PortalDepartment;
+
 const router = useRouter();
 const userStore = useUserStore();
 const { hasAccessByCodes, hasAccessByRoles } = useAccess();
@@ -88,11 +90,8 @@ const portals = computed(() =>
 const loading = reactive({
   messages: false,
   notices: false,
-  work: false,
 });
 const failed = reactive({
-  bpm: false,
-  dingTalk: false,
   messages: false,
   notices: false,
   version: false,
@@ -102,8 +101,8 @@ const bpmWork = ref<WorkItem[]>([]);
 const bpmTotal = ref(0);
 const approvalWork = ref<WorkItem[]>([]);
 const approvalTotal = ref(0);
-const businessWork = ref<WorkItem[]>([]);
-const failedPortals = ref<PortalDepartment[]>([]);
+const portalWork = reactive<Partial<Record<PortalDepartment, WorkItem[]>>>({});
+const workStatus = reactive<Partial<Record<WorkSource, 'failed' | 'ready'>>>({});
 const dingTalkCount = ref(0);
 const unreadCount = ref(0);
 const unreadMessages = ref<SystemNotifyMessageApi.NotifyMessage[]>([]);
@@ -126,7 +125,29 @@ const dateText = computed(() => {
   return `${now.value.format('YYYY年M月D日')} · 星期${weekday}`;
 });
 
+const approvalSources = computed<WorkSource[]>(() => {
+  const sources: WorkSource[] = [];
+  if (can.bpm.value) sources.push('bpm');
+  if (can.approvalInbox.value) sources.push('approvalInbox');
+  return sources;
+});
+const approvalPanelSources = computed<WorkSource[]>(() => {
+  const sources = [...approvalSources.value];
+  if (can.dingTalk.value) sources.push('dingTalk');
+  return sources;
+});
+const countedSources = computed(() => [
+  ...approvalSources.value,
+  ...portals.value,
+]);
+const summarySources = computed(() => [
+  ...approvalPanelSources.value,
+  ...portals.value,
+]);
 const approvalCount = computed(() => bpmTotal.value + approvalTotal.value);
+const businessWork = computed(() =>
+  portals.value.flatMap((department) => portalWork[department] ?? []),
+);
 const businessCount = computed(() =>
   sum(businessWork.value.map((item) => workCount(item))),
 );
@@ -143,6 +164,31 @@ const sections = computed(() =>
     approvalCount.value,
   ),
 );
+const hasDingTalkBanner = computed(
+  () =>
+    activeGroup.value !== 'business' &&
+    can.dingTalk.value &&
+    dingTalkCount.value > 0,
+);
+const visibleWorkSources = computed<WorkSource[]>(() => {
+  if (activeGroup.value === 'business') return portals.value;
+  if (activeGroup.value === 'approval') return approvalPanelSources.value;
+  return summarySources.value;
+});
+const pendingVisibleWork = computed(() =>
+  hasPendingWork(visibleWorkSources.value),
+);
+const workSourceLabels: Record<WorkSource, string> = {
+  approvalInbox: '业务审批',
+  bpm: '流程待办',
+  dingTalk: '钉钉待审',
+  ...DEPARTMENT_LABELS,
+};
+const failedVisibleWork = computed(() =>
+  visibleWorkSources.value
+    .filter((source) => workStatus[source] === 'failed')
+    .map((source) => workSourceLabels[source]),
+);
 const listSubtitle = computed(() => {
   if (activeGroup.value === 'approval') return '等得最久的排在最前，超时的标红';
   if (activeGroup.value === 'business') return '各部门门户里等你处理的单据，按部门分组';
@@ -157,20 +203,29 @@ const longestWaitDays = computed(() => {
   return Math.floor(hours / 24);
 });
 
-const summary = computed(() =>
-  summaryLine({
+const summary = computed(() => {
+  const total = approvalCount.value + businessCount.value + dingTalkCount.value;
+  const pending = hasPendingWork(summarySources.value);
+  const incomplete = summarySources.value.some(
+    (source) => workStatus[source] === 'failed',
+  );
+  if (pending || incomplete) {
+    if (total > 0) return `已读取 ${total} 项待处理。`;
+    return pending ? '正在整理你的待办…' : '部分待办暂时无法读取。';
+  }
+  return summaryLine({
     approvals: approvalCount.value,
     business: businessCount.value,
     dingTalk: dingTalkCount.value,
     longestWaitDays: longestWaitDays.value,
     unread: unreadCount.value,
-  }),
-);
+  });
+});
 
 interface StatTile {
   key: string;
   label: string;
-  value: number | string;
+  value: null | number | string;
   hint: string;
   icon: string;
   /** 有 filter 的是列表筛选，没有的点击跳转 */
@@ -178,60 +233,99 @@ interface StatTile {
   link?: WorkLink;
 }
 
+function hasPendingWork(sources: WorkSource[]) {
+  return sources.some((source) => workStatus[source] === undefined);
+}
+
+function workTileValue(sources: WorkSource[], count: number) {
+  if (
+    sources.length === 0 ||
+    sources.some((source) => workStatus[source] === 'ready')
+  ) {
+    return count;
+  }
+  return hasPendingWork(sources) ? null : '—';
+}
+
+function workTileHint(sources: WorkSource[], hint: string) {
+  if (hasPendingWork(sources)) return `加载中 · ${hint}`;
+  if (sources.some((source) => workStatus[source] === 'failed')) {
+    return `有来源未读取 · ${hint}`;
+  }
+  return hint;
+}
+
 const stats = computed<StatTile[]>(() => {
   const tiles: StatTile[] = [
     {
       filter: 'all',
-      hint:
+      hint: workTileHint(
+        countedSources.value,
         dingTalkCount.value > 0
           ? `另有钉钉待审 ${dingTalkCount.value} 项`
           : '审批与部门待办',
+      ),
       icon: 'lucide:inbox',
       key: 'all',
       label: '待处理合计',
-      value: approvalCount.value + businessCount.value,
+      value: workTileValue(
+        countedSources.value,
+        approvalCount.value + businessCount.value,
+      ),
     },
   ];
   if (can.bpm.value || can.approvalInbox.value) {
     tiles.push({
       filter: 'approval',
-      hint:
-        failed.bpm && can.bpm.value
-          ? '流程服务暂不可用'
-          : `流程 ${bpmTotal.value} · 业务单据 ${approvalTotal.value}`,
+      hint: [
+        can.bpm.value
+          ? `流程 ${workTileValue(['bpm'], bpmTotal.value) ?? '…'}`
+          : '',
+        can.approvalInbox.value
+          ? `业务单据 ${workTileValue(['approvalInbox'], approvalTotal.value) ?? '…'}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
       icon: 'lucide:stamp',
       key: 'approval',
       label: '待我审批',
-      value: approvalCount.value,
+      value: workTileValue(approvalSources.value, approvalCount.value),
     });
   }
   if (portals.value.length > 0) {
     tiles.push({
       filter: 'business',
-      hint: portals.value.map((key) => DEPARTMENT_LABELS[key]).join(' · '),
+      hint: workTileHint(
+        portals.value,
+        portals.value.map((key) => DEPARTMENT_LABELS[key]).join(' · '),
+      ),
       icon: 'lucide:list-todo',
       key: 'business',
       label: '部门待办',
-      value: businessCount.value,
+      value: workTileValue(portals.value, businessCount.value),
     });
   }
   if (can.dingTalk.value) {
     tiles.push({
-      hint: failed.dingTalk ? '钉钉服务暂不可用' : '到钉钉审批页处理',
+      hint: workStatus.dingTalk === 'failed' ? '钉钉服务暂不可用' : '到钉钉审批页处理',
       icon: 'lucide:clipboard-check',
       key: 'dingtalk',
       label: '钉钉待审',
       link: { path: '/caiwu/dingtalk-approval' },
-      value: failed.dingTalk ? '—' : dingTalkCount.value,
+      value: workTileValue(['dingTalk'], dingTalkCount.value),
     });
   }
+  let messageValue: StatTile['value'] = unreadCount.value;
+  if (loading.messages && !loadedOnce.value) messageValue = null;
+  else if (failed.messages) messageValue = '—';
   tiles.push({
     hint: failed.messages ? '消息服务暂不可用' : '站内通知与提醒',
     icon: 'lucide:bell',
     key: 'messages',
     label: '未读消息',
     link: { path: '/system/notify-message' },
-    value: failed.messages ? '—' : unreadCount.value,
+    value: messageValue,
   });
   return tiles;
 });
@@ -329,58 +423,91 @@ function openNotice(notice: FdmDashboardApi.Notice) {
   noticeOpen.value = true;
 }
 
-async function loadWork() {
+async function loadWorkSource(
+  source: WorkSource,
+  update: () => Promise<void>,
+  clear: () => void,
+) {
+  try {
+    await update();
+    workStatus[source] = 'ready';
+  } catch {
+    clear();
+    workStatus[source] = 'failed';
+  }
+}
+
+function loadWork() {
   const time = Date.now();
-  failed.bpm = false;
-  failed.dingTalk = false;
-  const [bpm, approvals, dingTalk, ...portalResults] = await Promise.allSettled([
-    can.bpm.value
-      ? getTaskTodoPage({ pageNo: 1, pageSize: 8 })
-      : Promise.resolve(null),
-    can.approvalInbox.value
-      ? getApprovalTasks({
-          pageNo: 1,
-          pageSize: 8,
-          scope: 'assigned',
-          status: 'OPEN',
-        })
-      : Promise.resolve(null),
-    can.dingTalk.value ? getDingTalkApprovalTodoCount() : Promise.resolve(null),
-    ...portals.value.map((department) => getPortalSummary(department)),
+  const requests: Promise<void>[] = [];
+  if (can.bpm.value) {
+    requests.push(
+      loadWorkSource(
+        'bpm',
+        async () => {
+          const page = await getTaskTodoPage({ pageNo: 1, pageSize: 8 });
+          bpmWork.value = bpmItems(page?.list ?? [], time);
+          bpmTotal.value = Number(page?.total || 0);
+        },
+        () => {
+          bpmWork.value = [];
+          bpmTotal.value = 0;
+        },
+      ),
+    );
+  }
+  if (can.approvalInbox.value) {
+    requests.push(
+      loadWorkSource(
+        'approvalInbox',
+        async () => {
+          const page = await getApprovalTasks({
+            pageNo: 1,
+            pageSize: 8,
+            scope: 'assigned',
+            status: 'OPEN',
+          });
+          approvalWork.value = approvalItems(page?.list ?? [], time);
+          approvalTotal.value = Number(page?.total || 0);
+        },
+        () => {
+          approvalWork.value = [];
+          approvalTotal.value = 0;
+        },
+      ),
+    );
+  }
+  if (can.dingTalk.value) {
+    requests.push(
+      loadWorkSource(
+        'dingTalk',
+        async () => {
+          const result = await getDingTalkApprovalTodoCount();
+          dingTalkCount.value = Number(result?.count || 0);
+        },
+        () => {
+          dingTalkCount.value = 0;
+        },
+      ),
+    );
+  }
+  return Promise.all([
+    ...requests,
+    ...portals.value.map((department) =>
+      loadWorkSource(
+        department,
+        async () => {
+          portalWork[department] = portalItems(
+            department,
+            await getPortalTodos(department),
+          );
+        },
+        () => {
+          portalWork[department] = [];
+        },
+      ),
+    ),
   ]);
-  if (bpm.status === 'fulfilled' && bpm.value) {
-    bpmWork.value = bpmItems(bpm.value.list ?? [], time);
-    bpmTotal.value = Number(bpm.value.total || 0);
-  } else {
-    failed.bpm = bpm.status === 'rejected';
-    bpmWork.value = [];
-    bpmTotal.value = 0;
-  }
-  if (approvals.status === 'fulfilled' && approvals.value) {
-    approvalWork.value = approvalItems(approvals.value.list ?? [], time);
-    approvalTotal.value = Number(approvals.value.total || 0);
-  } else {
-    approvalWork.value = [];
-    approvalTotal.value = 0;
-  }
-  if (dingTalk.status === 'fulfilled') {
-    dingTalkCount.value = Number(dingTalk.value?.count || 0);
-  } else {
-    failed.dingTalk = true;
-    dingTalkCount.value = 0;
-  }
-  const business: WorkItem[] = [];
-  const portalFailures: PortalDepartment[] = [];
-  portalResults.forEach((result, index) => {
-    const department = portals.value[index]!;
-    if (result.status === 'fulfilled') {
-      business.push(...portalItems(department, result.value));
-    } else {
-      portalFailures.push(department);
-    }
-  });
-  businessWork.value = business;
-  failedPortals.value = portalFailures;
 }
 
 async function loadMessages() {
@@ -446,13 +573,10 @@ async function loadVersion() {
 async function refresh() {
   if (refreshing.value) return;
   refreshing.value = true;
-  loading.work = true;
   now.value = dayjs();
   try {
     await Promise.allSettled([
-      loadWork().finally(() => {
-        loading.work = false;
-      }),
+      loadWork(),
       loadMessages(),
       loadNotices(),
       loadVersion(),
@@ -483,10 +607,7 @@ onActivated(() => {
         <div>
           <p class="home-eyebrow">{{ dateText }}</p>
           <h1>{{ greetingText(now.hour()) }}，{{ displayName }}</h1>
-          <p class="home-lead">
-            <template v-if="loadedOnce">{{ summary }}</template>
-            <template v-else>正在整理你的待办…</template>
-          </p>
+          <p class="home-lead">{{ summary }}</p>
         </div>
       </div>
       <div class="home-head__actions">
@@ -523,7 +644,7 @@ onActivated(() => {
           />
         </span>
         <Skeleton.Button
-          v-if="loading.work && !loadedOnce"
+          v-if="tile.value === null"
           active
           size="small"
           style="width: 56px"
@@ -558,7 +679,10 @@ onActivated(() => {
           </Button>
         </header>
 
-        <div v-if="loading.work && !loadedOnce" class="work-loading">
+        <div
+          v-if="pendingVisibleWork && !sections.length && !hasDingTalkBanner"
+          class="work-loading"
+        >
           <Skeleton
             v-for="item in 4"
             :key="item"
@@ -570,7 +694,7 @@ onActivated(() => {
 
         <template v-else>
           <button
-            v-if="dingTalkCount > 0 && activeGroup !== 'business'"
+            v-if="hasDingTalkBanner"
             class="work-banner"
             type="button"
             @click="go({ path: '/caiwu/dingtalk-approval' })"
@@ -642,51 +766,64 @@ onActivated(() => {
             </section>
           </div>
 
-          <div v-else-if="dingTalkCount === 0" class="work-empty">
-            <span class="work-empty__icon">
-              <IconifyIcon icon="lucide:check-check" />
+          <div v-else-if="!hasDingTalkBanner" class="work-empty">
+            <span
+              class="work-empty__icon"
+              :class="{ 'work-empty__icon--warning': failedVisibleWork.length }"
+            >
+              <IconifyIcon
+                :icon="
+                  failedVisibleWork.length
+                    ? 'lucide:circle-alert'
+                    : 'lucide:check-check'
+                "
+              />
             </span>
             <strong>
               {{
-                activeGroup === 'business'
-                  ? '部门待办都处理完了'
-                  : activeGroup === 'approval'
-                    ? '没有等你审批的事项'
-                    : '没有待办'
+                failedVisibleWork.length
+                  ? '部分待办暂时无法读取'
+                  : activeGroup === 'business'
+                    ? '部门待办都处理完了'
+                    : activeGroup === 'approval'
+                      ? '没有等你审批的事项'
+                      : '没有待办'
               }}
             </strong>
-            <small>新的审批和待办会出现在这里</small>
+            <small v-if="!failedVisibleWork.length">
+              新的审批和待办会出现在这里
+            </small>
           </div>
-
-          <footer class="work-foot">
-            <span v-if="failed.bpm" class="work-foot__warn">
-              <IconifyIcon icon="lucide:circle-alert" />
-              流程待办读取失败
-            </span>
-            <span v-if="failedPortals.length" class="work-foot__warn">
-              <IconifyIcon icon="lucide:circle-alert" />
-              {{
-                failedPortals.map((key) => DEPARTMENT_LABELS[key]).join('、')
-              }}待办读取失败
-            </span>
-            <Button
-              v-if="bpmTotal > bpmWork.length"
-              size="small"
-              type="link"
-              @click="go({ path: '/bpm/task/todo' })"
-            >
-              全部 {{ bpmTotal }} 条流程待办
-            </Button>
-            <Button
-              v-if="approvalTotal > approvalWork.length"
-              size="small"
-              type="link"
-              @click="go({ path: '/fdmprocurement/platform-approvals' })"
-            >
-              全部 {{ approvalTotal }} 条业务审批
-            </Button>
-          </footer>
         </template>
+
+        <footer class="work-foot">
+          <span
+            v-if="pendingVisibleWork && (sections.length || hasDingTalkBanner)"
+            class="work-foot__status"
+          >
+            其余待办加载中…
+          </span>
+          <span v-if="failedVisibleWork.length" class="work-foot__warn">
+            <IconifyIcon icon="lucide:circle-alert" />
+            {{ failedVisibleWork.join('、') }}读取失败
+          </span>
+          <Button
+            v-if="bpmTotal > bpmWork.length"
+            size="small"
+            type="link"
+            @click="go({ path: '/bpm/task/todo' })"
+          >
+            全部 {{ bpmTotal }} 条流程待办
+          </Button>
+          <Button
+            v-if="approvalTotal > approvalWork.length"
+            size="small"
+            type="link"
+            @click="go({ path: '/fdmprocurement/platform-approvals' })"
+          >
+            全部 {{ approvalTotal }} 条业务审批
+          </Button>
+        </footer>
       </article>
 
       <aside class="home-side">
@@ -1238,6 +1375,10 @@ onActivated(() => {
   border-radius: 50%;
 }
 
+.work-empty__icon--warning {
+  color: var(--tone-warning);
+}
+
 .work-empty small {
   color: hsl(var(--muted-foreground));
 }
@@ -1253,6 +1394,11 @@ onActivated(() => {
 
 .work-foot:empty {
   display: none;
+}
+
+.work-foot__status {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
 }
 
 .work-foot__warn {

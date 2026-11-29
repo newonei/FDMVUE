@@ -312,20 +312,8 @@ describe('workbench page', () => {
     document.querySelector<HTMLInputElement>(`[data-task-id="${id}"] input[type="checkbox"]`)!.click();
     await flush();
   };
-  const pickActualBoard = async (orderNo: string, taskId: number, batchNo = board.batchNo) => {
-    const select = document.querySelector<HTMLInputElement>(`#material-batches-${orderNo}-${taskId}`)!;
-    select.closest('.ant-select')!.querySelector('.ant-select-selector')!
-      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    await flush();
-    [...document.querySelectorAll<HTMLElement>('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')]
-      .findLast((item) => item.textContent?.includes(batchNo))!.click();
-    await flush();
-    select.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
-    await flush();
-  };
   const fillActualBoards = async (orderNo: string, taskId: number, quantity: number) => {
-    await pickActualBoard(orderNo, taskId);
-    fill(`material-quantity-${orderNo}-${taskId}-${board.id}`, quantity);
+    fill(`slice-boards-${orderNo}-${taskId}`, quantity);
     await flush();
   };
 
@@ -497,13 +485,13 @@ describe('workbench page', () => {
     fill('good-HT-003-33', 20); fill('defect-HT-003-33', 3); await flush();
     clickButton('批量报工'); await flush();
     expect(mocks.batchReport).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain('实际使用张数');
+    expect(document.querySelector('.ant-alert-error')?.textContent).toMatch(/板材.*张数/);
     await fillActualBoards('HT-003', 33, 8);
     clickButton('批量报工'); await flush();
     expect(mocks.batchReport).toHaveBeenCalledExactlyOnceWith({
       requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/), process: 'SLICE', rows: [{
         taskId: 33, operatorUserId: 2, goodQuantity: 20, defectQuantity: 3, expectedActualQuantity: 10, expectedDefectQuantity: 2,
-        materials: [{ stockId: board.id, quantity: 8 }],
+        sliceBoardQuantity: 8,
       }],
     });
     expect(mocks.my).toHaveBeenLastCalledWith('SLICE');
@@ -590,8 +578,8 @@ describe('workbench page', () => {
     mocks.my.mockResolvedValue({ ...value, workshopTasks: [{ ...first, actualQuantity: 12 }, { ...second, actualQuantity: 20, defectQuantity: 2 }] });
     clickButton('批量报工'); await flush();
     expect(mocks.batchReport.mock.calls[0]![0].rows).toEqual([
-      expect.objectContaining({ taskId: 31, goodQuantity: 12, defectQuantity: 0 }),
-      expect.objectContaining({ taskId: 39, goodQuantity: 20, defectQuantity: 2 }),
+      expect.objectContaining({ taskId: 31, goodQuantity: 12, defectQuantity: 0, sliceBoardQuantity: 4 }),
+      expect.objectContaining({ taskId: 39, goodQuantity: 20, defectQuantity: 2, sliceBoardQuantity: 7 }),
     ]);
     expect(document.querySelector('.ant-alert-warning')?.textContent).toContain('任务 #39 未匹配计件单价，请补充计件');
     expect(document.querySelector<HTMLInputElement>('#good-HT-001-31')!.disabled).toBe(true);
@@ -608,59 +596,60 @@ describe('workbench page', () => {
     await selectTask(31); await selectTask(31);
     expect(document.querySelector<HTMLInputElement>('#good-HT-001-31')!.value).toBe('300');
     const headers = [...document.querySelectorAll('.workshop-task-table thead th')].map((element) => element.textContent);
-    expect(headers.indexOf('实际生产 / 计件人员')).toBeLessThan(headers.indexOf('成品要求'));
+    expect(headers.slice(1, 4)).toEqual(['成品要求', '任务 / 产品', '实际生产 / 计件人员']);
     expect(headers.indexOf('本次良品')).toBeLessThan(headers.findIndex((value) => value?.startsWith('报工')));
   });
 
-  it('converts entered board counts to sheets and reports the exact batches and actual output', async () => {
-    const task = { ...my.tasks[0]!, quantity: 365, sliceBoardYield: '375', actualQuantity: 10, defectQuantity: 2,
-      inputs: [{ stage: 'BOARD', code: 'BC-2', quantity: 25, unit: '张', attrs: { ...board.item, thickness: 4.5 } }],
+  it('prefills planned boards, preserves edits, and reports converted output without selecting stock batches', async () => {
+    const task = { ...my.tasks[0]!, quantity: 365, sliceBoardYield: '375',
+      inputs: [{ stage: 'BOARD', code: 'BC-2', quantity: '25.000', unit: '张', attrs: { ...board.item, thickness: 4.5 } }],
       output: { stage: 'SHEET', attrs: { ...board.item, thickness: 0.3 } } };
     const withoutBoardYield = { ...task, id: 39, inputs: null, output: null, sliceBoardYield: null };
-    const thinner = { ...board, batchNo: 'MB261007-02', id: 12, item: { ...board.item, thickness: 4.2 } };
     mocks.my.mockResolvedValue({ ...workshop(), workshopTasks: [task, withoutBoardYield] });
-    mocks.stock.mockResolvedValue({ list: [board, thinner], total: 2 });
     await mount('SLICE'); await expandOrder('HT-001');
     const headers = [...document.querySelectorAll('.workshop-task-table thead th')].map((element) => element.textContent);
+    expect(headers.slice(1, 3)).toEqual(['成品要求', '任务 / 产品']);
     expect(headers[headers.indexOf('计划 / 累计已报') + 1]).toBe('领用板材数量');
     const row = document.querySelector('[data-task-id="31"]')!;
     expect(row.textContent).toContain('计划 365');
     expect(row.textContent).toContain('计划 25 张');
     expect(row.textContent).toContain('计划用板可开 375');
     expect(document.querySelector<HTMLInputElement>('#good-HT-001-39')!.value).toBe('');
+    expect(document.querySelector<HTMLInputElement>('#slice-boards-HT-001-39')!.value).toBe('');
     await selectTask(31);
+    expect(row.querySelector('#material-batches-HT-001-31')).toBeNull();
 
     const good = document.querySelector<HTMLInputElement>('#good-HT-001-31')!;
-    fill('slice-boards-HT-001-31', 20); await flush();
+    const boardCount = document.querySelector<HTMLInputElement>('#slice-boards-HT-001-31')!;
+    expect(boardCount.value).toBe('25');
+    expect(row.textContent).toContain('预计可开 375 片');
+    expect(good.value).toBe('375');
+
+    await fillActualBoards('HT-001', 31, 20);
+    await selectTask(31); await selectTask(31);
+    expect(boardCount.value).toBe('20');
     expect(row.textContent).toContain('预计可开 300 片');
     expect(good.value).toBe('300');
 
-    await pickActualBoard('HT-001', 31);
-    expect(document.querySelector<HTMLInputElement>('#material-quantity-HT-001-31-11')!.value).toBe('20');
-    expect(row.textContent).toContain('预计可开 320 片');
-    fill('material-quantity-HT-001-31-11', 12); await flush();
-    expect(good.value).toBe('192');
+    await fillActualBoards('HT-001', 31, 12);
+    expect(good.value).toBe('180');
     fill('defect-HT-001-31', 2); await flush();
-    expect(good.value).toBe('190');
+    expect(good.value).toBe('178');
 
-    await pickActualBoard('HT-001', 31, thinner.batchNo);
-    fill('material-quantity-HT-001-31-12', 2); await flush();
-    expect(row.textContent).toContain('预计可开 220 片');
-    expect(good.value).toBe('218');
-    fill('good-HT-001-31', 219); await flush();
+    fill('good-HT-001-31', 179); await flush();
     clickButton('批量报工'); await flush();
     expect(mocks.batchReport).not.toHaveBeenCalled();
-    expect(document.body.textContent).toMatch(/最多可开\s*220\s*片/);
+    expect(document.body.textContent).toMatch(/最多可开\s*180\s*片/);
 
-    fill('good-HT-001-31', 215); await flush();
-    fill('material-quantity-HT-001-31-12', 3); await flush();
-    expect(row.textContent).toContain('预计可开 234 片');
-    expect(good.value).toBe('215');
+    fill('good-HT-001-31', 175); await flush();
+    await fillActualBoards('HT-001', 31, 13);
+    expect(row.textContent).toContain('预计可开 195 片');
+    expect(good.value).toBe('175');
     clickButton('批量报工'); await flush();
-    expect(mocks.batchReport).toHaveBeenCalledWith(expect.objectContaining({ rows: [expect.objectContaining({
-      taskId: 31, goodQuantity: 215, defectQuantity: 2, expectedActualQuantity: 10, expectedDefectQuantity: 2,
-      materials: [{ stockId: board.id, quantity: 12 }, { stockId: thinner.id, quantity: 3 }],
-    })] }));
+    expect(mocks.batchReport).toHaveBeenCalledWith(expect.objectContaining({ rows: [{
+      taskId: 31, operatorUserId: 2, goodQuantity: 175, defectQuantity: 2,
+      expectedActualQuantity: 0, expectedDefectQuantity: 0, sliceBoardQuantity: 13,
+    }] }));
   });
 
   it('reports laminated sheets by color and keeps the undamaged opposite sheets in stock', async () => {
@@ -833,19 +822,41 @@ describe('workbench page', () => {
     expect(row(1139).querySelector('.ant-tag')?.textContent).toBe('部分报工');
   });
 
-  it('recalculates the estimate after another report changes the refreshed task progress', async () => {
-    const task = { ...my.tasks[0]!, quantity: 100, sliceBoardYield: 108 };
+  it('prefills remaining boards for partially reported tasks from net issuance after refresh', async () => {
+    const task = { ...my.tasks[0]!, quantity: 365, sliceBoardYield: 375,
+      inputs: [{ stage: 'BOARD', quantity: '25.000', unit: '张', attrs: { ...board.item, thickness: 4.5 } }],
+      output: { stage: 'SHEET', attrs: { ...board.item, thickness: 0.3 } } };
     mocks.my.mockResolvedValue({ ...workshop(), workshopTasks: [task] });
     await mount('SLICE'); await expandOrder('HT-001'); await selectTask(31);
     expect(document.querySelector<HTMLElement>('[data-task-id="31"]')!.dataset.progressColor).toBeUndefined();
-    expect(document.querySelector<HTMLInputElement>('#good-HT-001-31')!.value).toBe('108');
-    mocks.my.mockResolvedValue({ ...workshop(), workshopTasks: [{ ...task, actualQuantity: 60 }] });
+    expect(document.querySelector<HTMLInputElement>('#slice-boards-HT-001-31')!.value).toBe('25');
+    expect(document.querySelector<HTMLInputElement>('#good-HT-001-31')!.value).toBe('375');
+
+    const partial = { ...task, actualQuantity: 60, defectQuantity: 15 };
+    mocks.my.mockResolvedValue({ ...workshop(), workshopTasks: [
+      { ...partial, sliceIssuedBoardQuantity: '10.000' },
+      { ...partial, id: 39 },
+      { ...partial, id: 40, sliceIssuedBoardQuantity: 25 },
+      { ...partial, id: 41, sliceIssuedBoardQuantity: '10.500' },
+    ] });
     clickButton('刷新'); await flush(); await selectTask(31);
-    expect(document.querySelector<HTMLElement>('[data-task-id="31"]')!.dataset.progressColor).toBe('gold');
-    expect(document.querySelector<HTMLInputElement>('#good-HT-001-31')!.value).toBe('48');
+    const row = document.querySelector<HTMLElement>('[data-task-id="31"]')!;
+    expect(row.dataset.progressColor).toBe('gold');
+    expect(row.textContent).toContain('计划 25 张');
+    expect(row.textContent).toContain('已领 10 张');
+    expect(row.textContent).toContain('预计可开 225 片');
+    expect(document.querySelector<HTMLInputElement>('#slice-boards-HT-001-31')!.value).toBe('15');
+    expect(document.querySelector<HTMLInputElement>('#good-HT-001-31')!.value).toBe('225');
+    expect(document.querySelector<HTMLInputElement>('#slice-boards-HT-001-39')!.value).toBe('');
+    expect(document.querySelector<HTMLInputElement>('#slice-boards-HT-001-40')!.value).toBe('');
+    expect(document.querySelector<HTMLInputElement>('#slice-boards-HT-001-41')!.value).toBe('15');
+
     await fillActualBoards('HT-001', 31, 12);
+    expect(row.textContent).toContain('预计可开 180 片');
     clickButton('批量报工'); await flush();
-    expect(mocks.batchReport).toHaveBeenCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ goodQuantity: 48, expectedActualQuantity: 60 })] }));
+    expect(mocks.batchReport).toHaveBeenCalledWith(expect.objectContaining({ rows: [expect.objectContaining({
+      goodQuantity: 180, expectedActualQuantity: 60, expectedDefectQuantity: 15, sliceBoardQuantity: 12,
+    })] }));
   });
 
   it('shows the foaming plan and submits the counted good boards, including real surplus', async () => {

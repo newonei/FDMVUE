@@ -69,7 +69,7 @@ import { isEmpty } from '@vben/utils';
 import { message, Modal, notification } from 'ant-design-vue';
 
 import { FdmAutoComplete } from '#/components/fdm-auto-complete';
-import { Tinymce as RichTextarea } from '#/components/tinymce';
+import { AsyncTinymce as RichTextarea } from '#/components/tinymce/async';
 import { FileUpload, ImageUpload } from '#/components/upload';
 type AdapterUploadProps = UploadProps & {
   aspectRatio?: string;

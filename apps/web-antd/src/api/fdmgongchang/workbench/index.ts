@@ -165,6 +165,8 @@ export namespace FdmgongchangWorkbenchApi {
     foldingType?: string;
     laminateDefects?: FdmgongchangStageStockApi.LaminationDefect[];
     materials?: Array<{ quantity: number; stockId: number }>;
+    /** 开片本次实领张数，由后端按任务板材规格和颜色选批次。 */
+    sliceBoardQuantity?: number;
   }
 
   export interface BatchReportReq {

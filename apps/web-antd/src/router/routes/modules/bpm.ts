@@ -19,6 +19,7 @@ const routes: RouteRecordRaw[] = [
           icon: 'ant-design:history-outlined',
           keepAlive: false,
           hideInMenu: true,
+          requiresFormCreate: true,
         },
         props: (route) => {
           return {
@@ -35,6 +36,7 @@ const routes: RouteRecordRaw[] = [
         meta: {
           title: '设计流程表单',
           activePath: '/bpm/manager/form',
+          requiresFormCreate: true,
         },
         props: (route) => {
           return {
@@ -54,6 +56,7 @@ const routes: RouteRecordRaw[] = [
           icon: 'carbon:flow-connection',
           hideInMenu: true,
           keepAlive: true,
+          requiresFormCreate: true,
         },
       },
       {
@@ -66,6 +69,7 @@ const routes: RouteRecordRaw[] = [
           icon: 'carbon:flow-connection',
           hideInMenu: true,
           keepAlive: true,
+          requiresFormCreate: true,
         },
       },
       {
@@ -78,6 +82,7 @@ const routes: RouteRecordRaw[] = [
           icon: 'carbon:flow-modeler',
           hideInMenu: true,
           keepAlive: true,
+          requiresFormCreate: true,
         },
       },
       {
