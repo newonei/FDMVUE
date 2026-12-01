@@ -1,50 +1,25 @@
 <script lang="ts" setup>
 import type {
-  SkillVisibility,
+  SkillDepartment,
   SkillVisibilityScope,
 } from '#/api/fdmskill/community';
-
-import { computed } from 'vue';
 
 import { Button, FormItem, Select } from 'ant-design-vue';
 
 import { visibilityLabels } from './model';
 
-const props = defineProps<{
-  departments: { label: string; value: string }[];
+defineProps<{
+  department?: SkillDepartment;
   disabled: boolean;
   error: string;
   loading: boolean;
 }>();
 const emit = defineEmits<{ retry: [] }>();
-const visibility = defineModel<SkillVisibility>({ required: true });
-const scopes = (['PRIVATE', 'DEPARTMENTS', 'COMPANY'] as const).map(
-  (value) => ({
-    label: visibilityLabels[value],
-    value,
-  }),
-);
-const scope = computed<SkillVisibilityScope>({
-  get: () => visibility.value.scope,
-  set: (value) => {
-    visibility.value = { scope: value, departmentIds: [] };
-  },
-});
-const departmentIds = computed({
-  get: () => visibility.value.departmentIds,
-  set: (value) => {
-    visibility.value = { scope: 'DEPARTMENTS', departmentIds: value };
-  },
-});
-const options = computed(() => {
-  const available = new Set(props.departments.map(({ value }) => value));
-  return [
-    ...props.departments,
-    ...departmentIds.value
-      .filter((id) => !available.has(id))
-      .map((id) => ({ label: `未列出的部门（${id}）`, value: id })),
-  ];
-});
+const scope = defineModel<SkillVisibilityScope>({ required: true });
+const scopes = (['PRIVATE', 'DEPARTMENTS'] as const).map((value) => ({
+  label: visibilityLabels[value],
+  value,
+}));
 </script>
 
 <template>
@@ -56,18 +31,9 @@ const options = computed(() => {
       aria-label="可见范围"
     />
   </FormItem>
-  <FormItem v-if="scope === 'DEPARTMENTS'" label="指定部门" required>
-    <Select
-      v-model:value="departmentIds"
-      mode="multiple"
-      option-filter-prop="label"
-      placeholder="搜索并选择一个或多个部门"
-      aria-label="指定部门"
-      :options="options"
-      :loading="loading"
-      :disabled="disabled || loading || !!error"
-    />
-    <div v-if="error" role="alert" class="mt-2 text-sm text-red-600">
+  <FormItem v-if="scope === 'DEPARTMENTS'" label="所属部门">
+    <div v-if="loading" role="status">正在读取所属部门…</div>
+    <div v-else-if="error" role="alert" class="text-sm text-red-600">
       {{ error }}
       <Button
         type="link"
@@ -78,8 +44,14 @@ const options = computed(() => {
         重试
       </Button>
     </div>
-    <div v-else class="mt-2 text-xs text-gray-500">
-      仅所选部门的成员可见。需要包含下级部门时，请一并选中。
+    <template v-else-if="department">
+      <div class="font-medium">{{ department.name }}</div>
+      <div class="mt-1 text-xs text-gray-500">
+        发布后，仅本部门成员可查看和下载。
+      </div>
+    </template>
+    <div v-else class="text-sm text-gray-500">
+      当前账号没有可用的所属部门，可以选择「仅自己」。
     </div>
   </FormItem>
 </template>

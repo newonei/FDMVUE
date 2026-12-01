@@ -1,6 +1,6 @@
 import { requestClient } from '#/api/request';
 
-export type SkillVisibilityScope = 'COMPANY' | 'DEPARTMENTS' | 'PRIVATE';
+export type SkillVisibilityScope = 'DEPARTMENTS' | 'PRIVATE';
 
 export interface SkillVisibility {
   departmentIds: string[];
@@ -30,7 +30,7 @@ export interface CommunitySkill {
   totalBytes: number;
   updatedAt: string;
   version: string;
-  visibility?: SkillVisibility;
+  visibility?: SkillVisibility | { departmentIds: string[]; scope: 'COMPANY' };
 }
 
 export interface CommunityCatalog {

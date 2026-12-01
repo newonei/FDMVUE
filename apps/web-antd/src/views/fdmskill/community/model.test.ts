@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   archiveFileName,
   assertArchiveDownload,
-  departmentOptions,
   errorText,
   filterSkills,
   ownsSkill,
+  skillVisibility,
   uploadError,
   userIdentity,
 } from './model';
@@ -76,16 +76,31 @@ describe('company skill visibility and ownership', () => {
     ).toBe(true);
   });
 
-  it('labels departments by their parent path while retaining their exact IDs', () => {
-    expect(
-      departmentOptions([
-        { id: '1', name: '公司', parentId: null },
-        { id: '9007199254740993', name: '运营部', parentId: '1' },
-      ]),
-    ).toEqual([
-      { value: '1', label: '公司' },
-      { value: '9007199254740993', label: '公司 / 运营部' },
-    ]);
+  it('requires an effective department before presenting a published skill', () => {
+    const privateScope = { scope: 'PRIVATE', departmentIds: [] };
+    for (const visibility of [
+      undefined,
+      { scope: 'COMPANY', departmentIds: [] } as const,
+      { scope: 'DEPARTMENTS', departmentIds: ['10', '11'] } as const,
+    ]) {
+      const entry = skill({
+        visibility: visibility && {
+          ...visibility,
+          departmentIds: [...visibility.departmentIds],
+        },
+      });
+      expect(skillVisibility(entry)).toEqual(privateScope);
+      expect(
+        filterSkills([entry], { query: '', tab: 'square', userId: '9' }),
+      ).toEqual([]);
+    }
+    const effective = {
+      scope: 'DEPARTMENTS' as const,
+      departmentIds: ['9007199254740993'],
+    };
+    expect(skillVisibility(skill({ visibility: effective }))).toEqual(
+      effective,
+    );
   });
 });
 

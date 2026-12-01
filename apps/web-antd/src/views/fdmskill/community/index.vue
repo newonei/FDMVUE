@@ -3,6 +3,7 @@ import type {
   CommunitySkill,
   SkillDepartment,
   SkillVisibility,
+  SkillVisibilityScope,
 } from '#/api/fdmskill/community';
 
 import { computed, onMounted, reactive, ref, watch } from 'vue';
@@ -46,7 +47,6 @@ import {
 import {
   archiveFileName,
   assertArchiveDownload,
-  departmentOptions,
   errorText,
   filterSkills,
   formatBytes,
@@ -104,7 +104,9 @@ async function loadCatalog() {
   loadError.value = '';
   try {
     const catalog = await getCommunityCatalog();
-    entries.value = catalog.entries;
+    entries.value = catalog.entries.filter(
+      (entry) => ownsSkill(entry, currentUserId.value) || isSharedSkill(entry),
+    );
   } catch (error) {
     loadError.value = errorText(error, '技能列表加载失败，请重试');
   } finally {
@@ -166,8 +168,7 @@ function changePublished(entry: CommunitySkill) {
   const publishing = !entry.published;
   const scope = skillVisibility(entry).scope;
   const publicationNotice = {
-    COMPANY: '发布后，全公司同事可以在技能广场查看和下载此技能包。',
-    DEPARTMENTS: '发布后，所选部门的同事可以在技能广场查看和下载此技能包。',
+    DEPARTMENTS: '发布后，本部门成员可以在技能广场查看和下载此技能包。',
     PRIVATE: '当前范围为「仅自己」，发布后仍只有你可以查看和下载。',
   };
   Modal.confirm({
@@ -218,42 +219,35 @@ function remove(entry: CommunitySkill) {
   });
 }
 
-const departments = ref<SkillDepartment[]>([]);
+const department = ref<SkillDepartment>();
 const departmentsLoading = ref(false);
-const departmentsLoaded = ref(false);
 const departmentsError = ref('');
-const departmentChoices = computed(() => departmentOptions(departments.value));
+const departmentRequired = '请确认当前账号的所属部门，或选择「仅自己」。';
 
 async function loadDepartments() {
-  if (departmentsLoading.value || departmentsLoaded.value) return;
+  if (departmentsLoading.value) return;
   departmentsLoading.value = true;
+  department.value = undefined;
   departmentsError.value = '';
   try {
-    departments.value = await getCommunityDepartments();
-    departmentsLoaded.value = true;
+    const available = await getCommunityDepartments();
+    if (available.length === 1) department.value = available[0];
   } catch (error) {
-    departmentsError.value = errorText(error, '部门列表加载失败，请重试');
+    departmentsError.value = errorText(error, '所属部门加载失败，请重试');
   } finally {
     departmentsLoading.value = false;
   }
 }
 
-function invalidVisibility(visibility: SkillVisibility): string {
-  if (visibility.scope !== 'DEPARTMENTS') return '';
-  if (!departmentsLoaded.value) return '请先加载部门列表';
-  if (visibility.departmentIds.length === 0) return '请至少选择一个部门';
-  if (visibility.departmentIds.length > 100) return '最多选择 100 个部门';
-  const available = new Set(departments.value.map(({ id }) => id));
-  return visibility.departmentIds.every((id) => available.has(id))
-    ? ''
-    : '请移除不可用的部门并重新选择';
+function visibilityPayload(
+  scope: SkillVisibilityScope,
+): SkillVisibility | undefined {
+  if (scope === 'PRIVATE') return { scope, departmentIds: [] };
+  if (department.value) return { scope, departmentIds: [department.value.id] };
 }
 
 const visibilityTarget = ref<CommunitySkill>();
-const editingVisibility = ref<SkillVisibility>({
-  scope: 'PRIVATE',
-  departmentIds: [],
-});
+const editingScope = ref<SkillVisibilityScope>('PRIVATE');
 const visibilityError = ref('');
 const visibilityOpen = computed({
   get: () => visibilityTarget.value !== undefined,
@@ -264,11 +258,7 @@ const visibilityOpen = computed({
 
 function openVisibility(entry: CommunitySkill) {
   if (!manageable(entry) || busy.value) return;
-  const original = skillVisibility(entry);
-  editingVisibility.value = {
-    scope: original.scope,
-    departmentIds: [...original.departmentIds],
-  };
+  editingScope.value = skillVisibility(entry).scope;
   visibilityError.value = '';
   visibilityTarget.value = entry;
 }
@@ -276,16 +266,14 @@ function openVisibility(entry: CommunitySkill) {
 async function saveVisibility() {
   const target = visibilityTarget.value;
   if (!target || !manageable(target) || busy.value) return;
-  visibilityError.value = invalidVisibility(editingVisibility.value);
-  if (visibilityError.value) return;
+  const visibility = visibilityPayload(editingScope.value);
+  visibilityError.value = visibility ? '' : departmentRequired;
+  if (!visibility) return;
 
   operationId.value = target.id;
   operationError.value = '';
   try {
-    const saved = await updateCommunityVisibility(
-      target.id,
-      editingVisibility.value,
-    );
+    const saved = await updateCommunityVisibility(target.id, visibility);
     entries.value = entries.value.map((entry) =>
       ownsSkill(entry, currentUserId.value) && entry.name === target.name
         ? { ...entry, visibility: saved.visibility }
@@ -317,14 +305,11 @@ const form = reactive({
   category: '通用',
   license: '未声明',
 });
-const uploadVisibility = ref<SkillVisibility>({
-  scope: 'PRIVATE',
-  departmentIds: [],
-});
+const uploadScope = ref<SkillVisibilityScope>('PRIVATE');
 watch(
   () =>
-    (uploadOpen.value && uploadVisibility.value.scope === 'DEPARTMENTS') ||
-    (visibilityOpen.value && editingVisibility.value.scope === 'DEPARTMENTS'),
+    (uploadOpen.value && uploadScope.value === 'DEPARTMENTS') ||
+    (visibilityOpen.value && editingScope.value === 'DEPARTMENTS'),
   (needsDepartments) => {
     if (needsDepartments) void loadDepartments();
   },
@@ -339,7 +324,7 @@ function openUpload() {
     category: '通用',
     license: '未声明',
   });
-  uploadVisibility.value = { scope: 'PRIVATE', departmentIds: [] };
+  uploadScope.value = 'PRIVATE';
   uploadFailure.value = '';
   uploadOpen.value = true;
 }
@@ -349,16 +334,17 @@ function chooseFile(event: Event) {
 }
 async function upload() {
   if (uploading.value) return;
+  const visibility = visibilityPayload(uploadScope.value);
   uploadFailure.value =
     uploadError(selectedFile.value, form.version) ||
-    invalidVisibility(uploadVisibility.value);
-  if (uploadFailure.value || !selectedFile.value) return;
+    (visibility ? '' : departmentRequired);
+  if (uploadFailure.value || !selectedFile.value || !visibility) return;
   uploading.value = true;
   try {
     const entry = await uploadCommunitySkill({
       ...form,
       file: selectedFile.value,
-      visibility: uploadVisibility.value,
+      visibility,
     });
     if (!entry.visibility)
       throw new Error('服务器未返回可见范围，请刷新确认草稿后再发布');
@@ -388,13 +374,13 @@ onMounted(loadCatalog);
 </script>
 
 <template>
-  <Page title="技能广场" description="在公司内部分享、发现和下载可复用的技能。">
+  <Page title="技能广场" description="查找和下载本部门分享的技能包。">
     <div class="space-y-4">
       <Alert
         type="info"
         show-icon
         message="这里共享包含 SKILL.md 的技能 ZIP 包；npm / Git 插件请在「插件市场」维护。"
-        description="上传后先保存为草稿。上传者可设置可见范围、发布、下架或删除。"
+        description="上传后先保存为草稿。可见范围可设为仅自己或本部门。"
       />
       <Alert
         v-if="loadError"
@@ -412,21 +398,23 @@ onMounted(loadCatalog);
       <Card :bordered="false">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <span class="text-lg font-semibold">公司技能库</span><span class="ml-3 text-sm text-gray-500">已发布 {{ publishedCount }} 个 · 我的技能 {{ ownCount }} 个</span>
+            <span class="text-lg font-semibold">部门技能库</span>
+            <span class="ml-3 text-sm text-gray-500">
+              可见 {{ publishedCount }} 个 · 我的技能 {{ ownCount }} 个
+            </span>
           </div>
           <Space>
             <Button :loading="loading" :disabled="busy" @click="loadCatalog">
               刷新
-</Button><Button type="primary" :disabled="busy" @click="openUpload">
+            </Button>
+            <Button type="primary" :disabled="busy" @click="openUpload">
               上传技能
             </Button>
           </Space>
         </div>
         <Tabs v-model:active-key="tab">
-          <TabPane key="square" tab="技能广场" /><TabPane
-            key="mine"
-            tab="我的技能"
-          />
+          <TabPane key="square" tab="技能广场" />
+          <TabPane key="mine" tab="我的技能" />
         </Tabs>
         <Space wrap class="mb-5">
           <Input
@@ -490,8 +478,9 @@ onMounted(loadCatalog);
               <Space wrap class="mb-3">
                 <Tag>{{ entry.category }}</Tag>
                 <Tag>{{ visibilityLabels[skillVisibility(entry).scope] }}</Tag>
-                <span class="text-xs text-gray-500">{{ entry.publisher }} ·
-                  {{ formatBytes(entry.archiveBytes) }}</span>
+                <span class="text-xs text-gray-500">
+                  {{ entry.publisher }} · {{ formatBytes(entry.archiveBytes) }}
+                </span>
               </Space>
               <div class="mb-3 text-xs text-gray-500">
                 更新于 {{ displayDate(entry.updatedAt) }}
@@ -598,7 +587,8 @@ onMounted(loadCatalog);
               placeholder="1.0.0"
               aria-label="技能版本号"
             />
-</FormItem><FormItem label="分类">
+          </FormItem>
+          <FormItem label="分类">
             <Input
               v-model:value="form.category"
               :disabled="uploading"
@@ -616,8 +606,8 @@ onMounted(loadCatalog);
           />
         </FormItem>
         <VisibilityFields
-          v-model="uploadVisibility"
-          :departments="departmentChoices"
+          v-model="uploadScope"
+          :department="department"
           :loading="departmentsLoading"
           :error="departmentsError"
           :disabled="uploading"
@@ -654,8 +644,8 @@ onMounted(loadCatalog);
       />
       <Form layout="vertical">
         <VisibilityFields
-          v-model="editingVisibility"
-          :departments="departmentChoices"
+          v-model="editingScope"
+          :department="department"
           :loading="departmentsLoading"
           :error="departmentsError"
           :disabled="busy"
@@ -691,18 +681,24 @@ onMounted(loadCatalog);
           <Descriptions size="small" :column="2" bordered class="mb-4">
             <DescriptionsItem label="技能名称">
               {{ detail.entry.name }}
-</DescriptionsItem><DescriptionsItem label="发布者">
+            </DescriptionsItem>
+            <DescriptionsItem label="发布者">
               {{ detail.entry.publisher }}
-</DescriptionsItem><DescriptionsItem label="许可证">
+            </DescriptionsItem>
+            <DescriptionsItem label="许可证">
               {{ detail.entry.license }}
-</DescriptionsItem><DescriptionsItem label="包大小">
+            </DescriptionsItem>
+            <DescriptionsItem label="包大小">
               {{ formatBytes(detail.entry.archiveBytes) }}
-</DescriptionsItem><DescriptionsItem label="内容">
+            </DescriptionsItem>
+            <DescriptionsItem label="内容">
               {{ detail.entry.fileCount }} 个文件 · 解压后
               {{ formatBytes(detail.entry.totalBytes) }}
-</DescriptionsItem><DescriptionsItem label="更新时间">
+            </DescriptionsItem>
+            <DescriptionsItem label="更新时间">
               {{ displayDate(detail.entry.updatedAt) }}
-</DescriptionsItem><DescriptionsItem label="SHA-256" :span="2">
+            </DescriptionsItem>
+            <DescriptionsItem label="SHA-256" :span="2">
               <span class="break-all font-mono text-xs">{{
                 detail.entry.sha256
               }}</span>
@@ -723,7 +719,8 @@ onMounted(loadCatalog);
               </Button>
               <Button :disabled="busy" @click="changePublished(detail.entry)">
                 {{ detail.entry.published ? '下架' : '发布' }}
-</Button><Button danger :disabled="busy" @click="remove(detail.entry)">
+              </Button>
+              <Button danger :disabled="busy" @click="remove(detail.entry)">
                 删除
               </Button>
             </template>

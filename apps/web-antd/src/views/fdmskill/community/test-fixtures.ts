@@ -16,6 +16,7 @@ export function skill(overrides: Partial<CommunitySkill> = {}): CommunitySkill {
     fileCount: 1,
     totalBytes: 10,
     published: true,
+    visibility: { scope: 'DEPARTMENTS', departmentIds: ['10'] },
     createdAt: '2026-11-17T00:00:00Z',
     updatedAt: '2026-11-17T00:00:00Z',
     ...overrides,

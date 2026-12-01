@@ -1,13 +1,11 @@
 import type {
   CommunitySkill,
-  SkillDepartment,
   SkillVisibility,
   SkillVisibilityScope,
 } from '../../../api/fdmskill/community';
 
 export const visibilityLabels: Record<SkillVisibilityScope, string> = {
-  COMPANY: '全公司',
-  DEPARTMENTS: '指定部门',
+  DEPARTMENTS: '本部门',
   PRIVATE: '仅自己',
 };
 
@@ -30,26 +28,16 @@ export function ownsSkill(entry: CommunitySkill, userId?: string): boolean {
 }
 
 export function skillVisibility(entry: CommunitySkill): SkillVisibility {
-  return entry.visibility ?? { scope: 'COMPANY', departmentIds: [] };
+  const value = entry.visibility;
+  return value?.scope === 'DEPARTMENTS' &&
+    value.departmentIds.length === 1 &&
+    positiveId(value.departmentIds[0])
+    ? value
+    : { scope: 'PRIVATE', departmentIds: [] };
 }
 
 export function isSharedSkill(entry: CommunitySkill): boolean {
   return entry.published && skillVisibility(entry).scope !== 'PRIVATE';
-}
-
-export function departmentOptions(departments: SkillDepartment[]) {
-  const byId = new Map(departments.map((dept) => [dept.id, dept]));
-  return departments.map(({ id, name, parentId }) => {
-    const path = [name];
-    const visited = new Set([id]);
-    let parent = parentId ? byId.get(parentId) : undefined;
-    while (parent && !visited.has(parent.id)) {
-      path.push(parent.name);
-      visited.add(parent.id);
-      parent = parent.parentId ? byId.get(parent.parentId) : undefined;
-    }
-    return { label: path.toReversed().join(' / '), value: id };
-  });
 }
 
 export function filterSkills(
