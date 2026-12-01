@@ -1,29 +1,37 @@
 <script setup lang="ts">
 import type { TableColumnsType } from 'ant-design-vue';
 
-import type { ApprovalDocType } from '#/api/fdmplatform/document-approval';
+import type { Component } from 'vue';
+
+import type {
+  ApprovalDocType,
+  DocumentApprovalTarget,
+  DocumentApprovalView,
+} from '#/api/fdmplatform/document-approval';
 import type {
   MyApprovalRow,
   MyApprovalScope,
 } from '#/api/fdmplatform/my-approvals';
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
-
 import {
-  Alert,
-  Button,
-  Card,
-  Descriptions,
-  Input,
-  Select,
-  Space,
-  Table,
-  Tabs,
-  Tag,
-} from 'ant-design-vue';
+  ArrowLeft,
+  BookOpenText,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheckBig,
+  Inbox,
+  InspectionPanel,
+  ListOrdered,
+  RefreshCw,
+  Search,
+  SquareCheckBig,
+  SvgWalletIcon,
+} from '@vben/icons';
+
+import { Alert, Button, Input, Select, Table, Tag } from 'ant-design-vue';
 
 import { getMyApprovals } from '#/api/fdmplatform/my-approvals';
 import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
@@ -31,22 +39,24 @@ import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 import DocumentApprovalPanel from '../components/DocumentApprovalPanel.vue';
 import { errorText } from '../data';
 import { useRouteOwner } from '../documents/useRouteOwner';
+import OriginalDocumentPreview from './OriginalDocumentPreview.vue';
 
 defineOptions({ name: 'FdmPlatformMyApprovals' });
 
-const scopes: { key: MyApprovalScope; label: string }[] = [
-  { key: 'TODO', label: '待我审批' },
-  { key: 'DONE', label: '我已处理' },
-  { key: 'INITIATED', label: '我发起的' },
-  { key: 'COPIED', label: '抄送我的' },
-];
+const scopes = [
+  { key: 'TODO', label: '待我审批', empty: '当前没有待你审批的单据' },
+  { key: 'DONE', label: '我已处理', empty: '暂无已处理的审批' },
+  { key: 'INITIATED', label: '我发起的', empty: '暂无发起的审批' },
+  { key: 'COPIED', label: '抄送我的', empty: '暂无抄送给你的审批' },
+] as const;
 
-const types: Record<ApprovalDocType, string> = {
-  PAYMENT: '采购付款',
-  PURCHASE_ORDER: '采购单',
-  REIMBURSEMENT: '费用报销',
-  SALES_CONTRACT: '合同订单',
+const types: Record<ApprovalDocType, { icon: Component; label: string }> = {
+  SALES_CONTRACT: { icon: BookOpenText, label: '合同订单' },
+  PURCHASE_ORDER: { icon: ListOrdered, label: '采购单' },
+  REIMBURSEMENT: { icon: InspectionPanel, label: '费用报销' },
+  PAYMENT: { icon: SvgWalletIcon, label: '采购付款' },
 };
+const docTypes = Object.keys(types) as ApprovalDocType[];
 
 const statuses: Record<string, { color: string; label: string }> = {
   AGREED: { color: 'green', label: '已通过' },
@@ -59,32 +69,28 @@ const statuses: Record<string, { color: string; label: string }> = {
   TERMINATED: { color: 'default', label: '已撤销' },
 };
 
-const typeOptions = Object.entries(types).map(([value, label]) => ({
-  value,
-  label,
-}));
 const statusOptions = Object.entries(statuses).map(([value, item]) => ({
   value,
   label: item.label,
 }));
+
 const columns: TableColumnsType<MyApprovalRow> = [
-  { key: 'document', title: '单据', width: 280 },
-  { key: 'docType', title: '单据类型', width: 105 },
-  { dataIndex: 'originatorName', title: '发起人', width: 105 },
-  { key: 'approvers', title: '当前审批人', width: 160 },
-  { key: 'status', title: '审批状态', width: 120 },
-  { key: 'time', title: '时间', width: 165 },
-  { key: 'action', title: '操作', width: 110 },
+  { key: 'document', title: '单据' },
+  { key: 'originator', title: '发起人', width: 120 },
+  { key: 'approvers', title: '当前审批人', width: 158 },
+  { key: 'status', title: '审批状态', width: 110 },
+  { key: 'time', title: '审批时间', width: 160 },
+  { align: 'right', fixed: 'right', key: 'action', title: '操作', width: 122 },
 ];
+
 const timestampFormat = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
-  hour12: false,
+  hourCycle: 'h23',
   timeStyle: 'short',
   timeZone: 'Asia/Shanghai',
 });
 const pageSize = 20;
 
-const router = useRouter();
 const routeActive = useRouteOwner();
 const scope = ref<MyApprovalScope>('TODO');
 const page = ref(1);
@@ -93,15 +99,42 @@ const total = ref(0);
 const partial = ref(false);
 const loading = ref(false);
 const loadError = ref('');
+const keywordInput = ref('');
 const filter = ref<{
   docType?: ApprovalDocType;
-  keyword: string;
+  keyword?: string;
   status?: string;
-}>({
-  keyword: '',
-});
+}>({});
 const selected = ref<MyApprovalRow>();
+const showOriginal = ref(false);
+const originalOpened = ref(false);
+const detailContent = ref<HTMLElement>();
+const approvalPanel = ref<InstanceType<typeof DocumentApprovalPanel>>();
+const continuationIndex = ref<number>();
 let sequence = 0;
+
+const activeScope = computed(() =>
+  scopes.find((tab) => tab.key === scope.value)!,
+);
+const hasFilters = computed(() => Object.values(filter.value).some(Boolean));
+const submitting = computed(() => !!approvalPanel.value?.submitting);
+const selectedIndex = computed(() =>
+  rows.value.findIndex((row) => row.approvalId === selected.value?.approvalId),
+);
+const nextPending = computed(() => {
+  if (continuationIndex.value === undefined || loading.value || loadError.value)
+    return undefined;
+
+  const start =
+    selectedIndex.value < 0 ? continuationIndex.value : selectedIndex.value + 1;
+  const candidates = [
+    ...rows.value.slice(start),
+    ...rows.value.slice(0, start),
+  ];
+  return candidates.find(
+    (row) => row.canAction && row.approvalId !== selected.value?.approvalId,
+  );
+});
 
 const approvalTarget = computed(
   () =>
@@ -112,14 +145,6 @@ const approvalTarget = computed(
       id: selected.value.id,
     },
 );
-const detailLocation = computed(() => {
-  const path = selected.value?.detailPath;
-  if (!path || !path.startsWith('/') || path.startsWith('//')) return undefined;
-  const location = router.resolve(path);
-  return location.matched.some((record) => record.path === location.path)
-    ? location
-    : undefined;
-});
 
 function dateText(value?: number) {
   return value ? timestampFormat.format(value) : '—';
@@ -137,7 +162,6 @@ async function load() {
   try {
     const result = await getMyApprovals({
       ...filter.value,
-      keyword: filter.value.keyword.trim() || undefined,
       scope: scope.value,
       pageNo: page.value,
       pageSize,
@@ -167,10 +191,27 @@ function applyFilters() {
   void load();
 }
 
-function changeScope(key: number | string) {
-  const tab = scopes.find((item) => item.key === key);
-  if (!tab || tab.key === scope.value) return;
-  scope.value = tab.key;
+function search(keyword: string) {
+  filter.value.keyword = keyword.trim() || undefined;
+  applyFilters();
+}
+
+function resetFilters() {
+  keywordInput.value = '';
+  filter.value = {};
+  applyFilters();
+}
+
+function changeScope(key: MyApprovalScope) {
+  if (key === scope.value) return;
+  closeDetail();
+  scope.value = key;
+  applyFilters();
+}
+
+function changeType(docType?: ApprovalDocType) {
+  if (docType === filter.value.docType) return;
+  filter.value.docType = docType;
   applyFilters();
 }
 
@@ -179,17 +220,58 @@ function changePage(value: number) {
   void load();
 }
 
+function resetDetailScroll() {
+  void nextTick(() => {
+    if (detailContent.value) detailContent.value.scrollTop = 0;
+  });
+}
+
 function showDetail(row: MyApprovalRow) {
   selected.value = row;
+  showOriginal.value = false;
+  originalOpened.value = false;
+  continuationIndex.value = undefined;
+  resetDetailScroll();
 }
 
 function closeDetail() {
   selected.value = undefined;
+  showOriginal.value = false;
+  originalOpened.value = false;
+  continuationIndex.value = undefined;
 }
 
-function openDocument() {
-  if (!detailLocation.value) return;
-  void router.push(detailLocation.value.fullPath);
+function toggleOriginal() {
+  originalOpened.value = true;
+  showOriginal.value = !showOriginal.value;
+  resetDetailScroll();
+}
+
+function showNeighbor(offset: number) {
+  const row = rows.value[selectedIndex.value + offset];
+  if (selectedIndex.value >= 0 && row) showDetail(row);
+}
+
+function continueApproval() {
+  if (nextPending.value) showDetail(nextPending.value);
+}
+
+function onApprovalChanged(
+  target: DocumentApprovalTarget,
+  view: DocumentApprovalView,
+) {
+  if (selected.value && target.approvalId === selected.value.approvalId) {
+    selected.value = {
+      ...selected.value,
+      canAction: view.canAction,
+      status: view.state ?? view.status,
+    };
+    if (scope.value === 'TODO' && !view.canAction) {
+      continuationIndex.value = Math.max(0, selectedIndex.value);
+      resetDetailScroll();
+    }
+  }
+  void load();
 }
 
 watch(
@@ -210,169 +292,736 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Page title="我的审批">
-    <Card>
-      <Tabs :active-key="scope" @change="changeScope">
-        <Tabs.TabPane v-for="tab in scopes" :key="tab.key" :tab="tab.label" />
-      </Tabs>
-      <Space class="mb-4" wrap>
-        <Input.Search
-          v-model:value="filter.keyword"
-          aria-label="搜索审批"
-          allow-clear
-          :maxlength="100"
-          placeholder="搜索单据、单号、发起人"
-          style="width: 240px"
-          @search="applyFilters"
-        />
-        <Select
-          v-model:value="filter.docType"
-          :options="typeOptions"
-          aria-label="按单据类型筛选"
-          allow-clear
-          placeholder="全部单据类型"
-          style="width: 150px"
-          @change="applyFilters"
-        />
-        <Select
-          v-model:value="filter.status"
-          :options="statusOptions"
-          aria-label="按审批状态筛选"
-          allow-clear
-          placeholder="全部审批状态"
-          style="width: 150px"
-          @change="applyFilters"
-        />
-        <Button :loading="loading" @click="load">刷新</Button>
-      </Space>
+  <Page>
+    <main class="approval-workbench">
+      <header class="workbench-header">
+        <div class="workbench-heading">
+          <div class="workbench-icon">
+            <SquareCheckBig aria-hidden="true" />
+          </div>
+          <h1>我的审批</h1>
+        </div>
+        <Button :loading="loading" @click="load">
+          <template #icon>
+            <RefreshCw aria-hidden="true" />
+          </template>
+          刷新
+        </Button>
+      </header>
 
-      <Alert
-        v-if="loadError"
-        :message="loadError"
-        class="mb-4"
-        show-icon
-        type="error"
-      />
-      <Alert
-        v-else-if="partial"
-        message="当前显示部分审批记录。部分钉钉任务暂未读取，或已超出本次查询范围。"
-        class="mb-4"
-        show-icon
-        type="warning"
-      />
-      <Table
-        :columns="columns"
-        :data-source="rows"
-        :loading="loading"
-        :pagination="{
-          current: page,
-          pageSize,
-          total,
-          showSizeChanger: false,
-          onChange: changePage,
-        }"
-        :scroll="{ x: 1020 }"
-        row-key="approvalId"
-      >
-        <template #emptyText>
-          {{ loading ? '正在读取审批记录' : '暂无符合条件的审批记录' }}
-        </template>
-        <template #bodyCell="{ column, record }">
-          <div v-if="column.key === 'document'">
-            <Button
-              class="document-button"
-              type="link"
-              @click="showDetail(record as MyApprovalRow)"
-            >
-              {{ record.title }}
-            </Button>
-            <div v-if="record.docNo || record.ruleName" class="secondary">
-              {{ [record.docNo, record.ruleName].filter(Boolean).join(' · ') }}
+      <div class="queue-layout">
+        <aside class="category-rail" aria-label="审批分类">
+          <nav aria-labelledby="approval-scope-label">
+            <h2 id="approval-scope-label">审批范围</h2>
+            <div class="category-buttons">
+              <button
+                v-for="tab in scopes"
+                :key="tab.key"
+                type="button"
+                :aria-pressed="scope === tab.key"
+                @click="changeScope(tab.key)"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+          </nav>
+
+          <nav aria-labelledby="approval-type-label">
+            <h2 id="approval-type-label">单据类型</h2>
+            <div class="category-buttons">
+              <button
+                type="button"
+                :aria-pressed="!filter.docType"
+                @click="changeType()"
+              >
+                <Inbox aria-hidden="true" />
+                全部单据
+              </button>
+              <button
+                v-for="docType in docTypes"
+                :key="docType"
+                type="button"
+                :aria-pressed="filter.docType === docType"
+                @click="changeType(docType)"
+              >
+                <component :is="types[docType].icon" aria-hidden="true" />
+                {{ types[docType].label }}
+              </button>
+            </div>
+          </nav>
+        </aside>
+
+        <section class="queue" aria-label="审批列表">
+          <header class="queue-heading">
+            <h2>{{ activeScope.label }}</h2>
+            <div class="queue-count" aria-live="polite">
+              <template v-if="loading">正在读取…</template>
+              <template v-else-if="!loadError">
+                {{ partial ? '已读取' : '共' }} <strong>{{ total }}</strong> 条
+              </template>
+            </div>
+          </header>
+
+          <div class="queue-toolbar">
+            <div class="queue-filters" role="search" aria-label="筛选审批">
+              <Input.Search
+                v-model:value="keywordInput"
+                class="keyword-filter"
+                aria-label="搜索审批"
+                allow-clear
+                :maxlength="100"
+                placeholder="搜索单据、单号、发起人"
+                @search="search"
+              />
+              <Select
+                v-model:value="filter.status"
+                :options="statusOptions"
+                class="select-filter"
+                aria-label="按审批状态筛选"
+                allow-clear
+                placeholder="全部审批状态"
+                @change="applyFilters"
+              />
+              <Button v-if="hasFilters" type="link" @click="resetFilters">
+                重置
+              </Button>
             </div>
           </div>
-          <span v-else-if="column.key === 'docType'">{{
-            types[record.docType as ApprovalDocType]
-          }}</span>
-          <span v-else-if="column.key === 'approvers'">
-            {{ record.currentApproverNames.join('、') || '—' }}
-          </span>
-          <Tag
-            v-else-if="column.key === 'status'"
-            :color="statuses[record.status]?.color"
+
+          <Alert
+            v-if="loadError"
+            :message="loadError"
+            class="queue-alert"
+            show-icon
+            type="error"
+          />
+          <Alert
+            v-else-if="partial"
+            message="部分钉钉任务暂未读取，或已超出本次查询范围。"
+            class="queue-alert"
+            show-icon
+            type="warning"
+          />
+
+          <Table
+            :columns="columns"
+            :data-source="rows"
+            :loading="loading"
+            :pagination="{
+              current: page,
+              pageSize,
+              total,
+              hideOnSinglePage: true,
+              showSizeChanger: false,
+              onChange: changePage,
+            }"
+            :scroll="{ x: 900 }"
+            row-key="approvalId"
           >
-            {{ statusLabel(record.status) }}
-          </Tag>
-          <span v-else-if="column.key === 'time'">
-            {{
-              dateText(
-                record.handledAt ?? record.finishTime ?? record.createTime,
-              )
-            }}
-          </span>
-          <Button
-            v-else-if="column.key === 'action'"
-            size="small"
-            :type="record.canAction ? 'primary' : 'default'"
-            @click="showDetail(record as MyApprovalRow)"
-          >
-            {{ record.canAction ? '办理审批' : '查看审批' }}
-          </Button>
-        </template>
-      </Table>
-    </Card>
+            <template #emptyText>
+              <div class="queue-empty">
+                <div class="empty-icon">
+                  <Inbox aria-hidden="true" />
+                </div>
+                <strong>
+                  {{
+                    loading
+                      ? '正在读取审批记录'
+                      : loadError
+                        ? '审批列表加载失败'
+                        : partial
+                          ? '已读取范围内暂无审批记录'
+                          : hasFilters
+                            ? '没有符合筛选条件的审批'
+                            : activeScope.empty
+                  }}
+                </strong>
+                <Button v-if="!loading && loadError" type="link" @click="load">
+                  重新加载
+                </Button>
+                <Button
+                  v-else-if="!loading && hasFilters"
+                  type="link"
+                  @click="resetFilters"
+                >
+                  清除筛选
+                </Button>
+              </div>
+            </template>
+            <template #bodyCell="{ column, record }">
+              <div v-if="column.key === 'document'" class="document-cell">
+                <div class="document-icon" :data-type="record.docType">
+                  <component
+                    :is="types[record.docType as ApprovalDocType].icon"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div class="min-w-0">
+                  <button
+                    class="document-button"
+                    type="button"
+                    @click="showDetail(record as MyApprovalRow)"
+                  >
+                    {{ record.title }}
+                  </button>
+                  <div class="secondary">
+                    {{
+                      [
+                        types[record.docType as ApprovalDocType].label,
+                        record.docNo,
+                        record.ruleName,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    }}
+                  </div>
+                </div>
+              </div>
+              <span v-else-if="column.key === 'originator'">
+                {{ record.originatorName || '—' }}
+              </span>
+              <span v-else-if="column.key === 'approvers'" class="approvers">
+                {{ record.currentApproverNames.join('、') || '—' }}
+              </span>
+              <Tag
+                v-else-if="column.key === 'status'"
+                class="status-tag"
+                :color="statuses[record.status]?.color"
+              >
+                {{ statusLabel(record.status) }}
+              </Tag>
+              <span
+                v-else-if="column.key === 'time'"
+                class="secondary item-time"
+              >
+                {{
+                  dateText(
+                    record.handledAt ?? record.finishTime ?? record.createTime,
+                  )
+                }}
+              </span>
+              <Button
+                v-else-if="column.key === 'action'"
+                :type="record.canAction ? 'primary' : 'default'"
+                @click="showDetail(record as MyApprovalRow)"
+              >
+                {{ record.canAction ? '办理审批' : '查看审批' }}
+              </Button>
+            </template>
+          </Table>
+        </section>
+      </div>
+    </main>
 
     <FdmResizableDrawer
       :open="!!selected && routeActive"
-      :title="selected?.title || '审批详情'"
+      :title="showOriginal ? '原单预览' : '审批详情'"
+      :body-style="{ padding: 0, overflow: 'hidden' }"
+      :closable="!submitting"
+      :keyboard="!submitting"
+      :mask-closable="!submitting"
       resize-key="my-approvals"
-      width="min(780px, 96vw)"
+      width="min(820px, 100vw)"
       @close="closeDetail"
     >
-      <template v-if="selected">
-        <Descriptions :column="2" bordered class="mb-4" size="small">
-          <Descriptions.Item label="单据类型">
-            {{ types[selected.docType] }}
-          </Descriptions.Item>
-          <Descriptions.Item label="单号">
-            {{ selected.docNo || '—' }}
-          </Descriptions.Item>
-          <Descriptions.Item label="申请人">
-            {{ selected.originatorName }}
-          </Descriptions.Item>
-          <Descriptions.Item label="申请时间">
-            {{ dateText(selected.createTime) }}
-          </Descriptions.Item>
-          <Descriptions.Item
-            v-if="selected.ruleName"
-            label="审批规则"
-            :span="2"
-          >
-            {{ selected.ruleName }}
-          </Descriptions.Item>
-        </Descriptions>
-        <Button v-if="detailLocation" class="mb-4" @click="openDocument">
-          打开原单
+      <template #extra>
+        <Button
+          v-if="selected?.id"
+          :type="showOriginal ? 'primary' : 'default'"
+          class="original-toggle"
+          @click="toggleOriginal"
+        >
+          <template #icon>
+            <component
+              :is="showOriginal ? ArrowLeft : Search"
+              aria-hidden="true"
+            />
+          </template>
+          {{ showOriginal ? '返回审批' : '打开原单' }}
         </Button>
-        <DocumentApprovalPanel
-          :key="selected.approvalId"
-          :target="approvalTarget"
-          @changed="load"
-        />
       </template>
+
+      <div v-if="selected" ref="detailContent" class="detail-scroll">
+        <header class="detail-heading">
+          <div class="detail-tags">
+            <span class="document-type">
+              <component
+                :is="types[selected.docType].icon"
+                aria-hidden="true"
+              />
+              {{ types[selected.docType].label }}
+            </span>
+            <Tag class="status-tag" :color="statuses[selected.status]?.color">
+              {{ statusLabel(selected.status) }}
+            </Tag>
+          </div>
+          <h2>{{ selected.title }}</h2>
+
+          <dl class="detail-facts">
+            <div>
+              <dt>单号</dt>
+              <dd>{{ selected.docNo || '—' }}</dd>
+            </div>
+            <div>
+              <dt>发起人</dt>
+              <dd>{{ selected.originatorName || '—' }}</dd>
+            </div>
+            <div>
+              <dt>发起时间</dt>
+              <dd>{{ dateText(selected.createTime) }}</dd>
+            </div>
+          </dl>
+
+          <nav
+            v-if="
+              !showOriginal &&
+              continuationIndex === undefined &&
+              selectedIndex >= 0 &&
+              rows.length > 1
+            "
+            class="detail-navigation"
+            aria-label="切换审批记录"
+          >
+            <Button
+              aria-label="上一条"
+              :disabled="selectedIndex <= 0 || loading || submitting"
+              @click="showNeighbor(-1)"
+            >
+              <template #icon>
+                <ChevronLeft aria-hidden="true" />
+              </template>
+              上一条
+            </Button>
+            <Button
+              aria-label="下一条"
+              :disabled="
+                selectedIndex >= rows.length - 1 || loading || submitting
+              "
+              @click="showNeighbor(1)"
+            >
+              下一条
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          </nav>
+        </header>
+
+        <div v-show="!showOriginal" class="detail-approval">
+          <div v-if="continuationIndex !== undefined" class="decision-banner">
+            <div role="status" class="decision-status">
+              <CircleCheckBig aria-hidden="true" />
+              <span>本条已办理</span>
+            </div>
+            <Button v-if="nextPending" type="primary" @click="continueApproval">
+              下一条待办
+              <ChevronRight aria-hidden="true" />
+            </Button>
+            <Button v-else-if="loadError" @click="load">重新读取待办</Button>
+            <span v-else-if="loading" class="secondary">正在读取待办…</span>
+            <Button v-else @click="closeDetail">返回列表</Button>
+          </div>
+          <DocumentApprovalPanel
+            :key="selected.approvalId"
+            ref="approvalPanel"
+            :target="approvalTarget"
+            class="workbench-approval-panel"
+            @changed="onApprovalChanged"
+          />
+        </div>
+
+        <OriginalDocumentPreview
+          v-if="originalOpened"
+          v-show="showOriginal"
+          :key="selected.approvalId"
+          :target="selected"
+        />
+      </div>
     </FdmResizableDrawer>
   </Page>
 </template>
 
 <style scoped>
-.document-button {
-  height: auto;
-  padding: 0;
-  text-align: start;
-  white-space: normal;
+.approval-workbench {
+  display: grid;
+  gap: 20px;
+  max-width: 1600px;
+  margin-inline: auto;
 }
 
-.secondary {
+.workbench-header,
+.workbench-heading,
+.queue-heading,
+.queue-toolbar,
+.queue-filters,
+.document-cell,
+.detail-tags,
+.detail-navigation,
+.decision-banner,
+.decision-status {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.workbench-header,
+.queue-heading,
+.decision-banner {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.workbench-header {
+  min-height: 56px;
+  padding-inline: 4px;
+}
+
+.workbench-heading h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.workbench-icon,
+.document-icon,
+.empty-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 9%);
+}
+
+.workbench-icon {
+  width: 48px;
+  height: 48px;
+  font-size: 24px;
+  border: 1px solid hsl(var(--primary) / 12%);
+  border-radius: 14px;
+}
+
+.queue-layout {
+  display: grid;
+  grid-template-columns: 182px minmax(0, 1fr);
+  gap: 14px;
+}
+
+.category-rail,
+.queue {
+  min-width: 0;
+  overflow: hidden;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 14px;
+}
+
+.category-rail {
+  padding: 14px 10px;
+}
+
+.category-rail nav + nav {
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid hsl(var(--border));
+}
+
+.category-rail h2 {
+  margin: 0 10px 6px;
   font-size: 12px;
-  color: var(--ant-color-text-secondary, #8c8c8c);
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+}
+
+.category-buttons {
+  display: grid;
+  gap: 3px;
+}
+
+.category-buttons button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 10px;
+  text-align: start;
+  border-radius: 7px;
+}
+
+.category-buttons button :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+
+.category-buttons button:hover {
+  background: hsl(var(--muted));
+}
+
+.category-buttons button[aria-pressed='true'] {
+  font-weight: 600;
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 10%);
+}
+
+.queue-heading {
+  padding: 15px 20px 0;
+}
+
+.queue-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 550;
+}
+
+.queue-toolbar {
+  padding: 12px 20px;
+}
+
+.queue-filters {
+  flex-wrap: wrap;
+}
+
+.keyword-filter {
+  width: 280px;
+  max-width: 100%;
+}
+
+.select-filter {
+  width: 144px;
+}
+
+.queue-count,
+.secondary,
+.detail-facts dt {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.queue-count strong {
+  margin-inline: 3px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--foreground));
+}
+
+.queue-count {
+  white-space: nowrap;
+}
+
+.queue-alert {
+  margin: 0 20px 12px;
+}
+
+.queue :deep(.ant-table-thead > tr > th) {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted));
+}
+
+.queue :deep(.ant-table-thead > tr > th:first-child),
+.queue :deep(.ant-table-tbody > tr > td:first-child) {
+  padding-inline-start: 20px;
+}
+
+.queue :deep(.ant-table-thead > tr > th:last-child),
+.queue :deep(.ant-table-tbody > tr > td:last-child) {
+  padding-inline-end: 20px;
+}
+
+.queue :deep(.ant-table-pagination) {
+  margin-inline: 20px;
+}
+
+.document-icon {
+  width: 36px;
+  height: 36px;
+  font-size: 17px;
+  border-radius: 9px;
+}
+
+.document-icon[data-type='PAYMENT'] {
+  color: light-dark(#087664, #5ddac6);
+  background: light-dark(#e3f7f0, #173a36);
+}
+
+.document-icon[data-type='REIMBURSEMENT'] {
+  color: light-dark(#884a10, #fac687);
+  background: light-dark(#fff1de, #3d2b1b);
+}
+
+.document-icon[data-type='PURCHASE_ORDER'] {
+  color: light-dark(#6d45b1, #d0b4f7);
+  background: light-dark(#f1eafa, #332847);
+}
+
+.document-button {
+  padding: 0;
+  font-weight: 600;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.document-button:hover {
+  color: hsl(var(--primary));
+}
+
+.document-cell .secondary {
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+
+.approvers {
+  overflow-wrap: anywhere;
+}
+
+.item-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.status-tag {
+  padding-inline: 9px;
+  margin: 0;
+  border-radius: 999px;
+}
+
+.queue-empty {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  padding: 48px 16px 54px;
+}
+
+.queue-empty strong {
+  color: hsl(var(--muted-foreground));
+}
+
+.empty-icon {
+  width: 48px;
+  height: 48px;
+  font-size: 23px;
+  border-radius: 14px;
+}
+
+.detail-scroll {
+  height: 100%;
+  padding: 20px;
+  overflow: auto;
+}
+
+.detail-heading {
+  padding: 18px;
+  margin-bottom: 14px;
+  background: hsl(var(--primary) / 4.5%);
+  border: 1px solid hsl(var(--border));
+  border-radius: 12px;
+}
+
+.detail-heading h2 {
+  margin: 8px 0 14px;
+  font-size: 22px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.document-type {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: hsl(var(--primary));
+}
+
+.detail-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.detail-facts dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.detail-navigation {
+  gap: 8px;
+  justify-content: end;
+  margin-top: 12px;
+}
+
+.decision-banner {
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  background: hsl(var(--primary) / 6.5%);
+  border: 1px solid hsl(var(--primary) / 16%);
+  border-radius: 8px;
+}
+
+.decision-status {
+  gap: 7px;
+  font-weight: 600;
+}
+
+.decision-status svg {
+  color: hsl(var(--primary));
+}
+
+.detail-scroll :deep(.ant-btn svg),
+.original-toggle :deep(svg),
+.workbench-header :deep(.ant-btn svg) {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.14em;
+}
+
+.workbench-icon :deep(svg),
+.empty-icon :deep(svg),
+.document-icon :deep(svg),
+.document-type :deep(svg),
+.decision-status :deep(svg) {
+  width: 1em;
+  height: 1em;
+}
+
+.workbench-approval-panel :deep(.approval-actions) {
+  position: sticky;
+  bottom: -20px;
+  z-index: 1;
+  padding: 12px 14px;
+  margin-inline: -14px;
+  background: hsl(var(--card));
+  border-top: 1px solid hsl(var(--border));
+  box-shadow: 0 -5px 12px hsl(var(--foreground) / 3.5%);
+}
+
+@media (max-width: 960px) {
+  .queue-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .category-buttons {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .queue-heading,
+  .queue-toolbar {
+    padding-inline: 12px;
+  }
+
+  .keyword-filter {
+    width: 100%;
+  }
+
+  .detail-scroll {
+    padding: 12px;
+  }
+
+  .workbench-approval-panel :deep(.approval-actions) {
+    bottom: -12px;
+  }
 }
 </style>

@@ -29,11 +29,14 @@ import {
 } from './document-approval';
 
 const props = defineProps<{ target?: DocumentApprovalTarget }>();
-const emit = defineEmits<{ changed: [] }>();
+const emit = defineEmits<{
+  changed: [target: DocumentApprovalTarget, view: DocumentApprovalView];
+}>();
 
 const view = ref<DocumentApprovalView | null>(null);
 const loading = ref(false);
 const acting = ref<'' | 'agree' | 'refuse'>('');
+const submitting = computed(() => !!acting.value);
 const error = ref('');
 const remark = ref('');
 const showRecords = ref(false);
@@ -79,7 +82,8 @@ watch(
 );
 
 async function act(agree: boolean) {
-  if (!props.target || acting.value) return;
+  const target = props.target;
+  if (!target || submitting.value) return;
   const problem = remarkProblem(agree, remark.value);
   if (problem) {
     error.value = problem;
@@ -89,14 +93,14 @@ async function act(agree: boolean) {
   error.value = '';
   const key = targetKey.value;
   try {
-    const body = { ...props.target, remark: remark.value.trim() };
+    const body = { ...target, remark: remark.value.trim() };
     const next = await (agree ? approveDocument(body) : rejectDocument(body));
     if (targetKey.value === key) {
       view.value = next;
       remark.value = '';
     }
     message.success(agree ? '已同意' : '已拒绝');
-    emit('changed');
+    emit('changed', target, next);
   } catch (error_) {
     if (targetKey.value === key) error.value = errorText(error_);
   } finally {
@@ -104,7 +108,7 @@ async function act(agree: boolean) {
   }
 }
 
-defineExpose({ reload: load });
+defineExpose({ reload: load, submitting });
 </script>
 
 <template>
