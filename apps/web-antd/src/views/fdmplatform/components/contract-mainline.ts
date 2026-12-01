@@ -405,6 +405,11 @@ export function contractNextStep(
       title: '合同已结束',
       description: '可在下方各部门页签查看历史单据。',
     };
+  if (contract.approvalStage === 'DINGTALK')
+    return {
+      title: '等待合同审批',
+      description: '审批通过后可继续办理采购、交付和收付款。',
+    };
   if (contract.blockReasons?.length)
     return allowed('COMPLETE_IMPORTED_CONTRACT')
       ? {

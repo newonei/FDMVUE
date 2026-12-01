@@ -2,7 +2,11 @@ import { requestClient } from '#/api/request';
 
 const base = '/fdmplatform/v1/document-approvals';
 
-export type ApprovalDocType = 'PAYMENT' | 'PURCHASE_ORDER' | 'REIMBURSEMENT';
+export type ApprovalDocType =
+  | 'PAYMENT'
+  | 'PURCHASE_ORDER'
+  | 'REIMBURSEMENT'
+  | 'SALES_CONTRACT';
 
 /** WAITING 未轮到；RUNNING 审批中；AGREE / REFUSE 已办；CANCELED 流程结束没轮到；REDIRECTED 已转交；DONE 已结束。 */
 export type ApprovalUserState =
@@ -44,12 +48,15 @@ export interface DocumentApprovalView {
   canAction: boolean;
   createTime?: number;
   finishTime?: number;
+  formFields?: { name: string; value: string }[];
   lastError?: null | string;
   nodes: ApprovalProgressNode[];
   originator: { name: string; userId: number };
   processInstanceId?: null | string;
   progressError?: string;
   records: ApprovalRecord[];
+  ruleId?: string;
+  ruleName?: string;
   /** 钉钉实例状态：RUNNING、AGREED、REFUSED、TERMINATED；读不到时没有。 */
   state?: 'AGREED' | 'REFUSED' | 'RUNNING' | 'TERMINATED';
   /** FDM 发起记录状态。 */
@@ -57,13 +64,22 @@ export interface DocumentApprovalView {
 }
 
 export interface DocumentApprovalTarget {
+  approvalId?: string;
   contractId?: string;
   docType: ApprovalDocType;
   id: string;
 }
 
-/** 单据最近一次钉钉审批；没走过审批时为 null。 */
+function instancePath(approvalId: string) {
+  return `${base}/instances/${encodeURIComponent(approvalId)}`;
+}
+
+/** 指定审批轮次时查该实例，否则查询单据最近一次审批。 */
 export function getDocumentApproval(target: DocumentApprovalTarget) {
+  if (target.approvalId)
+    return requestClient.get<DocumentApprovalView>(
+      instancePath(target.approvalId),
+    );
   return requestClient.get<DocumentApprovalView | null>(base, {
     params: target,
   });
@@ -72,11 +88,21 @@ export function getDocumentApproval(target: DocumentApprovalTarget) {
 export function approveDocument(
   target: DocumentApprovalTarget & { remark?: string },
 ) {
+  if (target.approvalId)
+    return requestClient.post<DocumentApprovalView>(
+      `${instancePath(target.approvalId)}/approve`,
+      { remark: target.remark },
+    );
   return requestClient.post<DocumentApprovalView>(`${base}/approve`, target);
 }
 
 export function rejectDocument(
   target: DocumentApprovalTarget & { remark: string },
 ) {
+  if (target.approvalId)
+    return requestClient.post<DocumentApprovalView>(
+      `${instancePath(target.approvalId)}/reject`,
+      { remark: target.remark },
+    );
   return requestClient.post<DocumentApprovalView>(`${base}/reject`, target);
 }

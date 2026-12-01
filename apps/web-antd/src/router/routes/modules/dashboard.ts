@@ -23,6 +23,12 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'FdmPlatformMyApprovals',
+        path: 'my-approvals',
+        component: () => import('#/views/fdmplatform/my-approvals/index.vue'),
+        meta: { icon: 'lucide:clipboard-check', title: '我的审批' },
+      },
+      {
         name: 'EmployeeExperienceLibrary',
         path: 'experience',
         component: () => import('#/views/fdmmcp/experience/index.vue'),

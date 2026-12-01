@@ -44,7 +44,8 @@ let sequence = 0;
 
 const targetKey = computed(() =>
   props.target
-    ? `${props.target.docType}|${props.target.contractId ?? ''}|${props.target.id}`
+    ? props.target.approvalId ||
+      `${props.target.docType}|${props.target.contractId ?? ''}|${props.target.id}`
     : '',
 );
 
@@ -86,14 +87,18 @@ async function act(agree: boolean) {
   }
   acting.value = agree ? 'agree' : 'refuse';
   error.value = '';
+  const key = targetKey.value;
   try {
     const body = { ...props.target, remark: remark.value.trim() };
-    view.value = await (agree ? approveDocument(body) : rejectDocument(body));
-    remark.value = '';
+    const next = await (agree ? approveDocument(body) : rejectDocument(body));
+    if (targetKey.value === key) {
+      view.value = next;
+      remark.value = '';
+    }
     message.success(agree ? '已同意' : '已拒绝');
     emit('changed');
   } catch (error_) {
-    error.value = errorText(error_);
+    if (targetKey.value === key) error.value = errorText(error_);
   } finally {
     acting.value = '';
   }
@@ -110,6 +115,9 @@ defineExpose({ reload: load });
   >
     <header class="approval-head">
       <strong>审批流程</strong>
+      <span v-if="view?.ruleName" class="approval-muted">{{
+        view.ruleName
+      }}</span>
       <span v-if="view" class="approval-overall">
         {{ overallLabel(view) }} · {{ progressText(view) }}
       </span>
@@ -131,6 +139,16 @@ defineExpose({ reload: load });
         show-icon
         :message="view.progressError"
       />
+      <dl
+        v-if="target?.approvalId && view.formFields?.length"
+        class="approval-form"
+        aria-label="审批单内容"
+      >
+        <div v-for="field in view.formFields" :key="field.name">
+          <dt>{{ field.name }}</dt>
+          <dd>{{ field.value }}</dd>
+        </div>
+      </dl>
       <ol class="approval-steps">
         <li class="approval-step done">
           <div class="approval-step-title">
@@ -205,7 +223,7 @@ defineExpose({ reload: load });
             拒绝
           </Button>
         </div>
-        <span class="approval-muted">审批结果同步到钉钉，钉钉里也会显示已处理。</span>
+        <span class="approval-muted">审批结果会同步到钉钉。</span>
       </div>
       <div v-if="view.records.length" class="approval-records">
         <Button size="small" type="link" @click="showRecords = !showRecords">
@@ -250,6 +268,31 @@ defineExpose({ reload: load });
 .approval-muted {
   font-size: 12px;
   color: hsl(var(--muted-foreground));
+}
+
+.approval-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.approval-form > div {
+  min-width: 0;
+  padding: 8px 12px;
+  background: hsl(var(--muted));
+  border-radius: 6px;
+}
+
+.approval-form dt {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.approval-form dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .approval-steps {

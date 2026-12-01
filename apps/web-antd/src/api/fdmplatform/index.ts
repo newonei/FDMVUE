@@ -120,6 +120,9 @@ export interface ReceiptAccountSnapshot {
 }
 
 export interface Contract extends BusinessRecord {
+  approvalInstanceKey?: null | string;
+  approvalRemark?: null | string;
+  approvalStage?: null | string;
   migration?: MigrationInfo;
   blockReasons?: string[];
   additionalAmount?: Decimal;

@@ -100,6 +100,7 @@ import ContractMainline from './ContractMainline.vue';
 import ContractRelatedDocs from './ContractRelatedDocs.vue';
 import ContractTimeline from './ContractTimeline.vue';
 import ContractWorkboard from './ContractWorkboard.vue';
+import DocumentApprovalPanel from './DocumentApprovalPanel.vue';
 import FilePreviewButton from './FilePreviewButton.vue';
 import LineTable from './LineTable.vue';
 import RecordTable from './RecordTable.vue';
@@ -257,7 +258,42 @@ const purchaseOrder = ref<{ contractId: string; orderId: string }>();
 const specCorrectionOpen = ref(false);
 const attachmentBusy = ref(false);
 const terminating = ref(false);
-const terminateAction = ref<'CANCEL_CONTRACT' | 'CLOSE_CONTRACT'>();
+type ContractStopAction =
+  | 'CANCEL_CONTRACT'
+  | 'CLOSE_CONTRACT'
+  | 'WITHDRAW_CONTRACT_APPROVAL';
+const contractStopLabels: Record<
+  ContractStopAction,
+  { note: string; reason: string; success: string; title: string }
+> = {
+  CANCEL_CONTRACT: {
+    note: '取消后合同只能查看，不能再办理采购、发货和收款。待确认的误登记回款请先撤销；仍有采购、库存或有效回款等关联业务时，系统会拒绝取消。',
+    reason: '取消原因',
+    success: '合同已取消',
+    title: '取消合同',
+  },
+  CLOSE_CONTRACT: {
+    note: '结案前系统会核对发货、采购和收款都已办完。',
+    reason: '结案说明',
+    success: '合同已结案',
+    title: '合同结案',
+  },
+  WITHDRAW_CONTRACT_APPROVAL: {
+    note: '撤回后可修改合同，再重新提交审批。',
+    reason: '撤回原因',
+    success: '合同审批已撤回',
+    title: '撤回合同审批',
+  },
+};
+const terminateAction = ref<ContractStopAction>();
+const stopLabels = computed(() =>
+  terminateAction.value ? contractStopLabels[terminateAction.value] : undefined,
+);
+const approvalTarget = computed(() =>
+  props.contract && props.open
+    ? { docType: 'SALES_CONTRACT' as const, id: props.contract.id }
+    : undefined,
+);
 const terminateReason = ref('');
 let terminateKey = newIdempotencyKey();
 const childOpen = computed(
@@ -699,14 +735,18 @@ async function activateContract() {
     if (props.contract?.id !== current.id) return;
     activationKey = newIdempotencyKey();
     documentUpdated(result);
-    message.success('合同已生效，可以继续办理采购、交付和收付款');
+    message.success(
+      result.approvalStage === 'DINGTALK'
+        ? '合同已提交审批'
+        : '合同已生效，可以继续办理采购、交付和收付款',
+    );
   } catch (error) {
     message.error(errorText(error));
   } finally {
     activating.value = false;
   }
 }
-function startTerminate(action: 'CANCEL_CONTRACT' | 'CLOSE_CONTRACT') {
+function startTerminate(action: ContractStopAction) {
   if (!props.contract || childOpen.value || props.loading) return;
   terminateReason.value = '';
   terminateKey = newIdempotencyKey();
@@ -718,9 +758,7 @@ async function terminate() {
   if (!current || !action) return;
   const reason = terminateReason.value.trim();
   if (!reason) {
-    message.warning(
-      action === 'CANCEL_CONTRACT' ? '请填写取消原因' : '请填写结案说明',
-    );
+    message.warning(`请填写${contractStopLabels[action].reason}`);
     return;
   }
   terminating.value = true;
@@ -734,7 +772,7 @@ async function terminate() {
     );
     terminateAction.value = undefined;
     documentUpdated(result);
-    message.success(action === 'CANCEL_CONTRACT' ? '合同已取消' : '合同已结案');
+    message.success(contractStopLabels[action].success);
   } catch (error) {
     message.error(errorText(error));
   } finally {
@@ -983,6 +1021,13 @@ async function download(file: { id: string; name: string }) {
         >
           编辑
         </Button>
+        <Button
+          v-if="allowed('WITHDRAW_CONTRACT_APPROVAL')"
+          :disabled="childOpen || loading"
+          @click="startTerminate('WITHDRAW_CONTRACT_APPROVAL')"
+        >
+          撤回审批
+        </Button>
         <Dropdown :trigger="['click']" :disabled="childOpen">
           <Button>更多</Button>
           <template #overlay>
@@ -1036,6 +1081,12 @@ async function download(file: { id: string; name: string }) {
               "
             >
               {{ label(contract.status) }}
+            </Tag>
+            <Tag
+              v-if="contract.approvalStage === 'DINGTALK'"
+              color="processing"
+            >
+              审批中
             </Tag>
             <Tag>{{ productCategoryLabel(contract.productCategory) }}</Tag>
             <Tag v-if="contract.businessType">
@@ -1104,6 +1155,17 @@ async function download(file: { id: string; name: string }) {
             </div>
           </div>
         </section>
+
+        <Alert
+          v-if="contract.status === 'DRAFT' && contract.approvalRemark"
+          :message="contract.approvalRemark"
+          show-icon
+          type="warning"
+        />
+        <DocumentApprovalPanel
+          :target="approvalTarget"
+          @changed="emit('refresh')"
+        />
 
         <AiCheckPanel
           v-if="!ended"
@@ -1757,9 +1819,9 @@ async function download(file: { id: string; name: string }) {
   </FdmResizableDrawer>
   <Modal
     :open="open && !!terminateAction"
-    :title="terminateAction === 'CANCEL_CONTRACT' ? '取消合同' : '合同结案'"
+    :title="stopLabels?.title"
     :confirm-loading="terminating"
-    :ok-text="terminateAction === 'CANCEL_CONTRACT' ? '确认取消' : '确认结案'"
+    :ok-text="terminateAction === 'CANCEL_CONTRACT' ? '确认取消' : '确认'"
     :ok-button-props="{ danger: terminateAction === 'CANCEL_CONTRACT' }"
     :mask-closable="!terminating"
     :closable="!terminating"
@@ -1768,11 +1830,7 @@ async function download(file: { id: string; name: string }) {
     @ok="terminate"
   >
     <p class="terminate-note">
-      {{
-        terminateAction === 'CANCEL_CONTRACT'
-          ? '取消后合同只能查看，不能再办理采购、发货和收款。待确认的误登记回款请先撤销；仍有采购、库存或有效回款等关联业务时，系统会拒绝取消。'
-          : '结案前系统会核对发货、采购和收款都已办完。'
-      }}
+      {{ stopLabels?.note }}
       系统要核对库存和财务单据，可能需要等一会儿。
     </p>
     <Input.TextArea
@@ -1780,11 +1838,7 @@ async function download(file: { id: string; name: string }) {
       :rows="3"
       :maxlength="1000"
       :disabled="terminating"
-      :placeholder="
-        terminateAction === 'CANCEL_CONTRACT'
-          ? '取消原因（必填）'
-          : '结案说明（必填）'
-      "
+      :placeholder="stopLabels ? `${stopLabels.reason}（必填）` : undefined"
     />
   </Modal>
   <ContractItemSpecCorrection
