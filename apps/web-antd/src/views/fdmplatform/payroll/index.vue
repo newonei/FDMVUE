@@ -10,15 +10,16 @@ import type {
   PayrollEmployeeMonth,
   PayrollImportPreview,
   PayrollMonthlyAnalytics,
-  PayrollMonthlyTotals,
   PayrollOrganization,
   PayrollPeriodDelivery,
   PayrollRangeRow,
   PayrollRecipient,
+  PayrollReconciliationSummary,
   PayrollRow,
   PayrollRowStatus,
   PayrollSettings,
   PayrollSlipField,
+  PayrollSourceMatchStatus,
 } from '#/api/fdmplatform/payroll';
 
 import {
@@ -50,6 +51,7 @@ import {
   LockKeyhole,
   RefreshCw,
   Settings,
+  SquareCheckBig,
   Upload,
   X,
 } from '@vben/icons';
@@ -67,10 +69,12 @@ import {
   getPayrollEmployeeMonths,
   getPayrollMonth,
   getPayrollMonthlyAnalytics,
+  getPayrollReconciliationBatches,
   getPayrollRows,
   getPayrollSettings,
   previewPayrollImport,
   sendPayrollSlips,
+  updatePayrollPayingCompany,
   updatePayrollSettings,
 } from '#/api/fdmplatform/payroll';
 
@@ -81,12 +85,16 @@ import {
   dateTime,
   deductionFields,
   downloadBlankTemplate,
+  employeeGrossLabel,
+  employeeGrossPay,
   fields,
   fieldValue,
   incomeGroups,
   latestDeliveries,
   monthLabel,
   monthOffset,
+  payrollPayerLabel,
+  payrollPayingCompanies,
   payrollRegions,
   statusLabels,
   total,
@@ -94,6 +102,7 @@ import {
 } from './model';
 import PayrollDashboard from './PayrollDashboard.vue';
 import PayrollFiltersBar from './PayrollFilters.vue';
+import PayrollReconciliation from './PayrollReconciliation.vue';
 import PayrollSlipFields from './PayrollSlipFields.vue';
 
 defineOptions({ name: 'FdmPlatformPayroll' });
@@ -110,6 +119,12 @@ const tabs = [
     label: '工资核算',
     icon: History,
     description: '按所选期间核对工资成本、人员分布与发放进度。',
+  },
+  {
+    id: 'reconciliation',
+    label: '工资核对',
+    icon: SquareCheckBig,
+    description: '',
   },
   {
     id: 'detail',
@@ -148,7 +163,10 @@ const canConfigure = computed(() =>
 
 const tab = ref<Tab>('overall');
 const monthlyWork = computed(
-  () => tab.value !== 'overall' && tab.value !== 'settings',
+  () =>
+    tab.value === 'overview' ||
+    tab.value === 'detail' ||
+    tab.value === 'delivery',
 );
 const initialMonth = ref(monthOffset(currentMonth(), -1));
 const filters = ref<PayrollFilters>({
@@ -167,11 +185,13 @@ const rangeLabel = computed(() =>
 const company = ref('');
 const department = ref('');
 const region = ref('');
+const payingCompany = ref<null | string>(null);
 const scope = computed(() => ({
   company: company.value || undefined,
   department: department.value || undefined,
   endMonth: month.value,
   keyword: filters.value.employeeName || undefined,
+  payingCompany: payingCompany.value ?? undefined,
   region: region.value || undefined,
   startMonth: filters.value.startMonth,
 }));
@@ -182,6 +202,9 @@ const monthDeliveries = ref<PayrollDelivery[]>([]);
 const sendScopeReady = ref(false);
 const sendScopeError = ref('');
 const organizations = ref<PayrollOrganization[]>([]);
+const payerOptions = computed(() =>
+  payrollPayingCompanies(organizations.value, payingCompany.value),
+);
 const analyticsOptions = ref<PayrollAnalyticsOptions>();
 const organizationLoading = ref(true);
 const organizationError = ref('');
@@ -212,6 +235,45 @@ const progressReady = ref(false);
 const progressError = ref('');
 const active = ref(false);
 const refresh = ref(0);
+const reconciliation = ref<PayrollReconciliationSummary>();
+const reconciliationLoading = ref(false);
+const reconciliationError = ref('');
+const reconciliationRetry = ref(0);
+const reconciliationInitialStatus = ref<PayrollSourceMatchStatus>();
+const reconciliationPayingCompany = ref<null | string>(null);
+const reconciliationPayerOptions = computed(() =>
+  payrollPayingCompanies(
+    organizations.value,
+    reconciliationPayingCompany.value,
+  ),
+);
+const reconciliationPayerScope = computed(() =>
+  tab.value === 'reconciliation'
+    ? (reconciliationPayingCompany.value ?? undefined)
+    : undefined,
+);
+const reconciliationVisible = computed(
+  () => tab.value === 'overall' || tab.value === 'reconciliation',
+);
+const reconciliationShortcut = computed<{
+  caption: string;
+  status?: PayrollSourceMatchStatus;
+}>(() => {
+  const summary = reconciliation.value;
+  if (!summary) return { caption: '查看各月度导入批次' };
+  if (summary.totalRows === 0) return { caption: '暂无有效工资记录' };
+  if (summary.mismatchRows === 0) return { caption: '现行规则差异 0 条' };
+  const differenceCount = summary.mismatchRows.toLocaleString('zh-CN');
+  const counts = summary.sourceMatchCounts;
+  if (!counts) return { caption: `现行规则差异 ${differenceCount} 条` };
+  if (counts.matched === summary.mismatchRows) {
+    return { caption: `现行规则差异 ${differenceCount} 条 · 原表金额均相符` };
+  }
+  return {
+    caption: `原表仍有差额 ${counts.mismatch.toLocaleString('zh-CN')} 条 · 依据不足 ${counts.insufficient.toLocaleString('zh-CN')} 条`,
+    status: counts.mismatch > 0 ? 'MISMATCH' : 'INSUFFICIENT',
+  };
+});
 let organizationRequest = 0;
 let monthRequest = 0;
 let overviewRequest = 0;
@@ -263,6 +325,8 @@ const eligibleRows = computed(() => {
     (row) =>
       (!company.value || row.company === company.value) &&
       (!department.value || row.department === department.value) &&
+      (payingCompany.value === null ||
+        (row.payingCompany ?? '') === payingCompany.value) &&
       row.name.includes(keyword) &&
       ['EXPIRED', 'FAILED', 'PENDING'].includes(
         latestByRow.value.get(row.id)?.status ?? 'PENDING',
@@ -323,16 +387,16 @@ const currentPeriodTotals = computed(() =>
   monthly.value.filter((item) => item.month >= filters.value.startMonth),
 );
 const overviewTotals = computed(() => {
-  const totals = { gross: 0, net: 0, people: 0 };
+  const totals = { cashGross: 0, net: 0, people: 0 };
   for (const item of currentPeriodTotals.value) {
-    totals.gross += item.gross;
+    totals.cashGross += employeeGrossPay(item.gross, item.income);
     totals.net += item.net;
     totals.people += item.people;
   }
   return totals;
 });
 const metrics = computed(() => {
-  const { gross, net, people } = overviewTotals.value;
+  const { cashGross, net, people } = overviewTotals.value;
   const prior =
     singleMonth.value && people > 0
       ? monthly.value.find(
@@ -342,14 +406,16 @@ const metrics = computed(() => {
   const avg = people > 0 ? Math.round(net / people) : 0;
   return [
     {
-      title: '应发合计',
-      value: people > 0 ? currency(gross) : '—',
-      delta: prior && percentChange(gross, prior.gross),
+      title: employeeGrossLabel,
+      value: people > 0 ? currency(cashGross) : '—',
+      delta:
+        prior &&
+        percentChange(cashGross, employeeGrossPay(prior.gross, prior.income)),
       symbol: 'gross',
       unit: '%',
     },
     {
-      title: '实发合计',
+      title: '员工实发工资',
       value: people > 0 ? currency(net) : '—',
       delta: prior && percentChange(net, prior.net),
       symbol: 'net',
@@ -564,6 +630,35 @@ const loadWork = () =>
   tab.value === 'overview' ? loadOverview() : loadDetails();
 
 watch(
+  [
+    active,
+    canQuery,
+    reconciliationVisible,
+    reconciliationPayerScope,
+    refresh,
+    reconciliationRetry,
+  ],
+  async ([isActive, allowed, visible, payer], _, onCleanup) => {
+    if (!isActive || !allowed || !visible) return;
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    reconciliationLoading.value = true;
+    reconciliationError.value = '';
+    reconciliation.value = undefined;
+    try {
+      const result = await getPayrollReconciliationBatches(payer);
+      if (current) reconciliation.value = result;
+    } catch (error) {
+      if (current) reconciliationError.value = errorText(error);
+    } finally {
+      if (current) reconciliationLoading.value = false;
+    }
+  },
+);
+
+watch(
   [active, canQuery, refresh],
   ([isActive, allowed]) => {
     if (isActive && allowed) void loadOrganizations();
@@ -615,8 +710,12 @@ watch(
   { flush: 'post' },
 );
 
-function navigate(next: Tab) {
+function navigate(next: Tab, sourceMatchStatus?: PayrollSourceMatchStatus) {
   if (next === 'settings' && !canConfigure.value) return;
+  reconciliationInitialStatus.value = sourceMatchStatus;
+  if (next === 'reconciliation' && tab.value !== next) {
+    reconciliationPayingCompany.value = null;
+  }
   tab.value = next;
   if (next === 'settings') void loadSettings();
 }
@@ -739,10 +838,14 @@ const dialog = ref<HTMLDialogElement>();
 const mode = ref<DialogMode>();
 const employee = ref<PayrollRow>();
 const employeeMonth = ref('');
+const payerDraft = ref('');
+const payerEditing = ref(false);
+const payerSaving = ref(false);
+const payerError = ref('');
 const notice = ref<PayrollPeriodDelivery>();
 const showAllFields = ref(false);
 const employeePane = ref<'history' | 'items'>('items');
-const employeeHistory = ref<PayrollMonthlyTotals[]>();
+const employeeHistory = ref<ReturnType<typeof historyTotals>>();
 const historyLoading = ref(false);
 const historyError = ref('');
 let historyRequest = 0;
@@ -762,7 +865,7 @@ function showDialog(next: DialogMode) {
   if (!dialog.value?.open) dialog.value?.showModal();
 }
 function cancelDialog(event?: Event) {
-  if (importSaving.value || sending.value) {
+  if (importSaving.value || sending.value || payerSaving.value) {
     event?.preventDefault();
     return;
   }
@@ -774,10 +877,15 @@ function releaseDialog() {
   historyRequest++;
   worksheetFile.value = undefined;
   importResult.value = undefined;
+  importPayingCompany.value = '';
+  importPreviewContext.value = undefined;
   importError.value = '';
   dragOver.value = false;
   employee.value = undefined;
   employeeHistory.value = undefined;
+  payerEditing.value = false;
+  payerError.value = '';
+  payerDraft.value = '';
   notice.value = undefined;
   sendRows.value = [];
   sendRegions.value = [];
@@ -793,10 +901,11 @@ function historyTotals(result: PayrollEmployeeMonth[]) {
   return result
     .toSorted((a, b) => b.month.localeCompare(a.month))
     .map(({ month, row }) => ({
-      gross: row.gross,
+      cashGross: employeeGrossPay(row.gross, row),
+      employerSocial: row.employerSocial,
+      employerFund: row.employerFund,
       month,
       net: row.net,
-      people: 1,
     }));
 }
 
@@ -807,6 +916,8 @@ function showEmployee(
 ) {
   employee.value = row;
   employeeMonth.value = period;
+  payerEditing.value = false;
+  payerError.value = '';
   employeePane.value = 'items';
   showAllFields.value = false;
   employeeHistory.value = history && historyTotals(history);
@@ -814,6 +925,48 @@ function showEmployee(
   historyError.value = '';
   showDialog('employee');
 }
+
+function startPayerEdit() {
+  if (!canImport.value || !employee.value) return;
+  payerDraft.value = employee.value.payingCompany ?? '';
+  payerError.value = '';
+  payerEditing.value = true;
+}
+
+const canSavePayer = computed(
+  () =>
+    Boolean(employee.value && payerDraft.value.trim()) &&
+    payerDraft.value.trim().length <= 128 &&
+    payerDraft.value.trim() !== (employee.value?.payingCompany ?? '') &&
+    !payerSaving.value,
+);
+
+async function savePayer() {
+  const row = employee.value;
+  const payer = payerDraft.value.trim();
+  if (!canImport.value || !row || !canSavePayer.value) return;
+  payerSaving.value = true;
+  payerError.value = '';
+  try {
+    const saved = await updatePayrollPayingCompany({
+      payingCompany: payer,
+      previousPayingCompany: row.payingCompany ?? '',
+      rowId: row.id,
+    });
+    if (!saved) throw new Error('未能保存发薪公司，请重试。');
+    if (employee.value?.id === row.id) {
+      employee.value = { ...employee.value, payingCompany: payer };
+      payerEditing.value = false;
+    }
+    refresh.value++;
+    message.success('已更新实际发薪公司');
+  } catch (error) {
+    if (employee.value?.id === row.id) payerError.value = errorText(error);
+  } finally {
+    payerSaving.value = false;
+  }
+}
+
 async function showHistory() {
   const row = employee.value;
   employeePane.value = 'history';
@@ -825,6 +978,7 @@ async function showHistory() {
     const result = await getPayrollEmployeeMonths({
       employeeKey: row.employeeKey,
       endMonth: filters.value.endMonth,
+      payingCompany: payingCompany.value ?? undefined,
       region: row.region ?? '',
       startMonth: filters.value.startMonth,
     });
@@ -855,13 +1009,33 @@ const primaryFields = new Set([
   'region',
   'tax',
 ]);
+const payrollDetailLabels: Partial<Record<keyof PayrollRow, string>> = {
+  company: '归属公司',
+  employeeNo: '导入工号',
+  employerFund: '单位公积金',
+  employerSocial: '单位社保',
+  gross: '工资表应发合计（含单位缴费）',
+  net: '员工实发工资',
+};
 const displayedFields = computed(() =>
-  fields.filter(([key]) => showAllFields.value || primaryFields.has(key)),
+  fields.filter(
+    ([key]) =>
+      key !== 'payingCompany' &&
+      (showAllFields.value || primaryFields.has(key)),
+  ),
 );
 
 const importMonth = ref(month.value);
+const importPayingCompany = ref('');
 const worksheetFile = ref<File>();
 const importResult = ref<PayrollImportPreview>();
+const importPreviewContext = ref<{ month: string; payer?: string }>();
+const importPreviewCurrent = computed(
+  () =>
+    importPreviewContext.value?.month === importMonth.value &&
+    (importPreviewContext.value?.payer ?? '') ===
+      importPayingCompany.value.trim(),
+);
 const importLoading = ref(false);
 const importSaving = ref(false);
 const importError = ref('');
@@ -871,6 +1045,7 @@ let importRequest = 0;
 function startImport() {
   if (!canImport.value) return;
   importMonth.value = month.value;
+  importPayingCompany.value = '';
   importLoading.value = false;
   showDialog('import');
 }
@@ -879,14 +1054,17 @@ async function processFile(file?: File) {
   if (!file || importSaving.value) return;
   worksheetFile.value = file;
   const request = ++importRequest;
+  const period = importMonth.value;
+  const payer = importPayingCompany.value.trim() || undefined;
   importError.value = '';
   importResult.value = undefined;
+  importPreviewContext.value = undefined;
   importLoading.value = false;
-  if (!validMonth(importMonth.value)) {
+  if (!validMonth(period)) {
     importError.value = '请先选择工资月份。';
     return;
   }
-  if (importMonth.value > currentMonth()) {
+  if (period > currentMonth()) {
     importError.value = '导入月份不能晚于当前月份。';
     return;
   }
@@ -899,8 +1077,11 @@ async function processFile(file?: File) {
   }
   importLoading.value = true;
   try {
-    const result = await previewPayrollImport(file, importMonth.value);
-    if (request === importRequest) importResult.value = result;
+    const result = await previewPayrollImport(file, period, payer);
+    if (request === importRequest) {
+      importPreviewContext.value = { month: period, payer };
+      importResult.value = result;
+    }
   } catch (error) {
     if (request === importRequest) importError.value = errorText(error);
   } finally {
@@ -934,6 +1115,7 @@ async function downloadTemplate() {
 const canConfirmImport = computed(() =>
   Boolean(
     worksheetFile.value &&
+    importPreviewCurrent.value &&
     importResult.value?.rows.length &&
     importResult.value.errors.length === 0 &&
     !importLoading.value &&
@@ -944,16 +1126,30 @@ const canConfirmImport = computed(() =>
 async function confirmImport() {
   const file = worksheetFile.value;
   const preview = importResult.value;
-  const period = importMonth.value;
-  if (!canImport.value || !canConfirmImport.value || !file || !preview) return;
+  const context = importPreviewContext.value;
+  if (
+    !canImport.value ||
+    !canConfirmImport.value ||
+    !file ||
+    !preview ||
+    !context
+  )
+    return;
+  const { month: period, payer } = context;
   importSaving.value = true;
   importError.value = '';
   try {
-    const result = await commitPayrollImport(file, period, preview.version);
+    const result = await commitPayrollImport(
+      file,
+      period,
+      preview.version,
+      payer,
+    );
     if (!active.value) return;
     company.value = '';
     department.value = '';
     region.value = '';
+    payingCompany.value = null;
     filters.value = { employeeName: '', startMonth: period, endMonth: period };
     navigate('overview');
     dialog.value?.close();
@@ -1139,6 +1335,19 @@ function showNotice(item: PayrollPeriodDelivery) {
         </div>
         <div v-if="canQuery && tab !== 'settings'" class="actions">
           <button
+            v-if="tab === 'overall'"
+            class="button reconciliation-shortcut"
+            title="查看全部月度导入批次的工资核对结果"
+            type="button"
+            @click="navigate('reconciliation', reconciliationShortcut.status)"
+          >
+            <SquareCheckBig :size="17" aria-hidden="true" />
+            <span>
+              <strong>工资核对</strong>
+              <small>{{ reconciliationShortcut.caption }}</small>
+            </span>
+          </button>
+          <button
             v-if="tab === 'overview'"
             class="button"
             type="button"
@@ -1202,6 +1411,16 @@ function showNotice(item: PayrollPeriodDelivery) {
           @detail="showEmployee"
           @refresh="refresh++"
         />
+        <PayrollReconciliation
+          v-if="active && tab === 'reconciliation'"
+          v-model:paying-company="reconciliationPayingCompany"
+          :summary="reconciliation"
+          :payer-options="reconciliationPayerOptions"
+          :initial-status="reconciliationInitialStatus"
+          :loading="reconciliationLoading"
+          :error="reconciliationError"
+          @retry="reconciliationRetry++"
+        />
 
         <div v-if="monthlyWork" class="filters">
           <label class="filter">
@@ -1218,15 +1437,25 @@ function showNotice(item: PayrollPeriodDelivery) {
             </select>
             <ChevronDown :size="13" />
           </label>
-          <label class="filter"><span>所属公司</span><select
+          <label class="filter"><span>归属公司</span><select
               :value="company"
-              aria-label="所属公司"
+              aria-label="归属公司"
               @change="changeCompany"
             >
-              <option value="">全部公司</option>
+              <option value="">全部归属公司</option>
               <option v-for="name in companies" :key="name">
                 {{ name }}
               </option></select><ChevronDown :size="13" /></label>
+          <label class="filter">
+            <span>实际发薪公司</span>
+            <select v-model="payingCompany" aria-label="实际发薪公司">
+              <option :value="null">全部发薪公司</option>
+              <option v-for="payer in payerOptions" :key="payer" :value="payer">
+                {{ payrollPayerLabel(payer) }}
+              </option>
+            </select>
+            <ChevronDown :size="13" />
+          </label>
           <label class="filter"><span>部门</span><select v-model="department" aria-label="部门">
               <option value="">全部部门</option>
               <option v-for="item in departments" :key="item">
@@ -1378,8 +1607,8 @@ function showNotice(item: PayrollPeriodDelivery) {
             <section class="panel dashboard-panel">
               <div class="panel-head">
                 <div>
-                  <h2>应发薪酬构成</h2>
-                  <p>含单位缴费及考勤扣款</p>
+                  <h2>工资表项目构成</h2>
+                  <p>员工薪酬项目及单位缴费</p>
                 </div>
               </div>
               <template v-if="overviewTotals.people">
@@ -1450,10 +1679,11 @@ function showNotice(item: PayrollPeriodDelivery) {
                   <th>员工</th>
                   <th>工资月份</th>
                   <th>所属区域</th>
-                  <th>所属公司</th>
+                  <th>归属公司</th>
                   <th>部门</th>
-                  <th class="numeric">应发合计</th>
-                  <th class="numeric">实发数</th>
+                  <th>实际发薪公司</th>
+                  <th class="numeric">{{ employeeGrossLabel }}</th>
+                  <th class="numeric">员工实发工资</th>
                   <th>工资条状态</th>
                   <th><span class="sr-only">操作</span></th>
                 </tr>
@@ -1478,7 +1708,10 @@ function showNotice(item: PayrollPeriodDelivery) {
                   <td>{{ row.region || '—' }}</td>
                   <td>{{ row.company }}</td>
                   <td>{{ row.department }}</td>
-                  <td class="numeric">{{ currency(row.gross) }}</td>
+                  <td>{{ payrollPayerLabel(row.payingCompany) }}</td>
+                  <td class="numeric">
+                    {{ currency(employeeGrossPay(row.gross, row)) }}
+                  </td>
                   <td class="numeric strong">{{ currency(row.net) }}</td>
                   <td>
                     <span class="status" :data-status="status">{{
@@ -1566,7 +1799,7 @@ function showNotice(item: PayrollPeriodDelivery) {
                 <thead>
                   <tr>
                     <th>员工 / 收件账号</th>
-                    <th>所属公司 / 部门</th>
+                    <th>归属公司 / 部门</th>
                     <th>工资月份</th>
                     <th>提交时间</th>
                     <th>查看时长</th>
@@ -1736,7 +1969,7 @@ function showNotice(item: PayrollPeriodDelivery) {
             class="icon-button"
             type="button"
             aria-label="关闭"
-            :disabled="importSaving || sending"
+            :disabled="importSaving || sending || payerSaving"
             @click="cancelDialog()"
           >
             <X :size="20" />
@@ -1763,6 +1996,17 @@ function showNotice(item: PayrollPeriodDelivery) {
                 <Download :size="16" /> 下载空白模板
               </button>
             </div>
+            <label class="filter import-payer">
+              <span>实际发薪公司（选填）</span>
+              <input
+                v-model="importPayingCompany"
+                type="text"
+                maxlength="128"
+                placeholder="仅填补表内发薪公司为空的行"
+                :disabled="importSaving"
+                @change="processFile(worksheetFile)"
+              />
+            </label>
             <label
               class="drop-zone"
               :class="{ dragging: dragOver }"
@@ -1788,6 +2032,9 @@ function showNotice(item: PayrollPeriodDelivery) {
                 payrollRegions.join('、')
               }}。 姓名和部门须与钉钉组织架构一致。请保留模板第 3 行的表头，在
               Excel 中计算并保存后导入。
+            </p>
+            <p class="helper">
+              表内「发薪公司」用于记录实际付款主体，优先采用表内值。空白行沿用此处填写的公司，仍无记录的显示「待确认」。「工号」按文本填写以保留前导零。
             </p>
             <p v-if="importLoading" class="helper" role="status">
               正在校验工资表…
@@ -1821,7 +2068,7 @@ function showNotice(item: PayrollPeriodDelivery) {
                 </button>
               </div>
             </div>
-            <template v-if="importResult?.rows.length">
+            <template v-if="importPreviewCurrent && importResult?.rows.length">
               <div class="import-summary">
                 <Check :size="16" /><b>{{ importResult.rows.length }} 条通过校验</b><span>{{ importResult.sheet }}</span>
               </div>
@@ -1831,10 +2078,12 @@ function showNotice(item: PayrollPeriodDelivery) {
                     <tr>
                       <th>姓名</th>
                       <th>所属区域</th>
-                      <th>所属公司</th>
+                      <th>归属公司</th>
                       <th>部门</th>
-                      <th class="numeric">应发合计</th>
-                      <th class="numeric">实发数</th>
+                      <th>实际发薪公司</th>
+                      <th>导入工号</th>
+                      <th class="numeric">工资表应发合计（含单位缴费）</th>
+                      <th class="numeric">员工实发工资</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1846,6 +2095,8 @@ function showNotice(item: PayrollPeriodDelivery) {
                       <td>{{ row.region || '—' }}</td>
                       <td>{{ row.company }}</td>
                       <td>{{ row.department }}</td>
+                      <td>{{ payrollPayerLabel(row.payingCompany) }}</td>
+                      <td>{{ row.employeeNo || '—' }}</td>
                       <td class="numeric">{{ currency(row.gross) }}</td>
                       <td class="numeric">{{ currency(row.net) }}</td>
                     </tr>
@@ -2105,21 +2356,74 @@ function showNotice(item: PayrollPeriodDelivery) {
                 {{ employee.name.slice(-2) }}
               </div>
               <div>
-                <strong>{{ employee.name }}</strong><small>{{ employee.company }} · {{ employee.department }} ·
-                  {{ monthLabel(employeeMonth) }}</small>
+                <strong>{{ employee.name }}</strong>
+                <small>
+                  归属 {{ employee.company }} · {{ employee.department }} ·
+                  {{ monthLabel(employeeMonth) }}
+                </small>
               </div>
             </div>
+            <div class="employee-payer">
+              <p>
+                <span>实际发薪公司</span>
+                <strong>{{ payrollPayerLabel(employee.payingCompany) }}</strong>
+              </p>
+              <button
+                v-if="canImport && !payerEditing"
+                type="button"
+                class="text-button"
+                @click="startPayerEdit"
+              >
+                {{ employee.payingCompany ? '更正发薪公司' : '补录发薪公司' }}
+              </button>
+            </div>
+            <form
+              v-if="payerEditing"
+              class="payer-edit"
+              @submit.prevent="savePayer"
+            >
+              <label class="filter">
+                <span>实际发薪公司名称</span>
+                <input
+                  v-model="payerDraft"
+                  type="text"
+                  maxlength="128"
+                  required
+                  :disabled="payerSaving"
+                />
+              </label>
+              <button
+                type="submit"
+                class="button primary"
+                :disabled="!canSavePayer"
+              >
+                {{ payerSaving ? '正在保存…' : '保存发薪公司' }}
+              </button>
+              <button
+                type="button"
+                class="button"
+                :disabled="payerSaving"
+                @click="payerEditing = false"
+              >
+                取消
+              </button>
+              <p v-if="payerError" class="callout error" role="alert">
+                {{ payerError }}
+              </p>
+            </form>
             <div class="detail-totals">
               <div>
-                <span>应发合计</span><strong>{{ currency(employee.gross) }}</strong>
+                <span>{{ employeeGrossLabel }}</span><strong>{{
+                  currency(employeeGrossPay(employee.gross, employee))
+                }}</strong>
               </div>
               <div>
-                <span>应发至实发扣减</span><strong>{{
+                <span>工资表扣减项目合计</span><strong>{{
                   currency(total([employee], deductionFields))
                 }}</strong>
               </div>
               <div>
-                <span>实发数</span><strong>{{ currency(employee.net) }}</strong>
+                <span>员工实发工资</span><strong>{{ currency(employee.net) }}</strong>
               </div>
             </div>
             <div class="field-heading">
@@ -2151,7 +2455,7 @@ function showNotice(item: PayrollPeriodDelivery) {
             </div>
             <dl v-if="employeePane === 'items'" class="employee-fields">
               <div v-for="[key, label] in displayedFields" :key="key">
-                <dt>{{ label }}</dt>
+                <dt>{{ payrollDetailLabels[key] ?? label }}</dt>
                 <dd>{{ fieldValue(employee, key) }}</dd>
               </div>
             </dl>
@@ -2172,18 +2476,34 @@ function showNotice(item: PayrollPeriodDelivery) {
                 <thead>
                   <tr>
                     <th>工资月份</th>
-                    <th class="numeric">应发合计</th>
-                    <th class="numeric">实发数</th>
+                    <th class="numeric">{{ employeeGrossLabel }}</th>
+                    <th class="numeric">员工实发工资</th>
+                    <th class="numeric">单位社保</th>
+                    <th class="numeric">单位公积金</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="row in employeeHistory" :key="row.month">
                     <td>{{ monthLabel(row.month) }}</td>
                     <td class="numeric">
-                      {{ row.people > 0 ? currency(row.gross) : '—' }}
+                      {{ currency(row.cashGross) }}
                     </td>
                     <td class="numeric">
-                      {{ row.people > 0 ? currency(row.net) : '—' }}
+                      {{ currency(row.net) }}
+                    </td>
+                    <td class="numeric">
+                      {{
+                        row.employerSocial == null
+                          ? '—'
+                          : currency(row.employerSocial)
+                      }}
+                    </td>
+                    <td class="numeric">
+                      {{
+                        row.employerFund == null
+                          ? '—'
+                          : currency(row.employerFund)
+                      }}
                     </td>
                   </tr>
                 </tbody>

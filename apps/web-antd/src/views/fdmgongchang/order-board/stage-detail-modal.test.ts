@@ -51,8 +51,8 @@ async function openStage(order: Api.Order, code: string) {
   await nextTick();
 }
 
-it('keeps supplements with their original task and shows each product’s shortage in its own row', async () => {
-  const violet = item(11, '云兔（紫）', {
+it('distinguishes same-name products by color code and keeps supplements with their original task', async () => {
+  const violet = item(11, '云兔瑜伽垫', {
     actualQuantity: 6800,
     attained: true,
     children: [{ actualQuantity: 91, attained: true, creditedQuantity: 91, id: 102, quantity: 91, status: 'DONE', unit: '件' }],
@@ -62,12 +62,27 @@ it('keeps supplements with their original task and shows each product’s shorta
     status: 'OPEN',
     unit: '件',
   });
-  const pinkBlue = item(12, '云兔（粉/蓝）', {
+  violet.targetFrontColor = 'VI';
+  const pinkBlue = item(12, violet.productName, {
     actualQuantity: 4400, attained: false, creditedQuantity: 4400, id: 103, quantity: 4491, status: 'OPEN', unit: '件',
   });
+  pinkBlue.targetColorMode = 'DUAL';
+  pinkBlue.targetFrontColor = 'PK';
+  pinkBlue.targetBackColor = 'BL';
+  const legacy: Api.Item = {
+    color: '历史色号 483C',
+    completedQuantity: 0,
+    id: 13,
+    processes: ['PUNCH'],
+    productId: '13',
+    productName: '历史瑜伽垫',
+    quantity: 1,
+  };
   const order: Api.Order = {
-    completedQuantity: 0, factoryId: 1, id: 1, items: [violet, pinkBlue], orderNo: 'GD20261124-004',
-    requesterUserId: 1, status: 'ACCEPTED', statusLabel: '生产中', totalQuantity: 11_382,
+    colorLabels: { BL: '蓝色', PK: '粉色' },
+    completedQuantity: 0, factoryId: 1, id: 1, orderNo: 'GD20261124-004',
+    items: [violet, pinkBlue, legacy, { ...legacy, color: undefined, id: 14, productId: '14' }],
+    requesterUserId: 1, status: 'ACCEPTED', statusLabel: '生产中', totalQuantity: 11_384,
   };
   await openStage(order, 'PUNCH');
 
@@ -78,16 +93,25 @@ it('keeps supplements with their original task and shows each product’s shorta
   expect(rows).toHaveLength(3);
   const [original, supplement, unfilled] = rows;
   expect(cell(original, '排单任务')).toBe('原任务 #101');
+  expect(cell(original, '色号')).toBe('VI');
   expect(cell(original, '状态')).toBe('已达标');
   expect(cell(original, '已报良品')).toBe('6,800 件');
   expect(cell(original, '补产后良品')).toBe('6,891 件');
   expect(cell(supplement, '排单任务')).toBe('补产任务 #102');
+  expect(cell(supplement, '色号')).toBe('VI');
   expect(cell(supplement, '归属原任务')).toBe('#101');
   expect(cell(supplement, '已报良品')).toBe('91 件');
   expect(cell(unfilled, '产品')).toBe(pinkBlue.productName);
+  const pinkBlueCode = '正面 PK（粉色） / 反面 BL（蓝色）';
+  expect(cell(unfilled, '色号')).toBe(pinkBlueCode);
   expect(cell(unfilled, '剩余缺口')).toBe('91 件');
-  const productRows = [...document.querySelectorAll('table[aria-label="工序产品明细"] tbody tr')];
-  expect(productRows.find((row) => row.textContent?.includes(pinkBlue.productName))?.textContent).toContain('部分完成');
+  const products = document.querySelector('table[aria-label="工序产品明细"]')!;
+  const colorColumn = [...products.querySelectorAll('thead th')].findIndex((cell) => cell.textContent?.trim() === '色号');
+  const productRows = [...products.querySelectorAll('tbody tr')];
+  expect(productRows.map((row) => row.children[colorColumn]?.textContent?.trim())).toEqual([
+    'VI', pinkBlueCode, '历史色号 483C', '—',
+  ]);
+  expect(productRows[1]?.textContent).toContain('部分完成');
 });
 
 it('shows finished products side by side with their scheduled board colors and expands the task details', async () => {
@@ -95,8 +119,8 @@ it('shows finished products side by side with their scheduled board colors and e
     colorLabels: {
       BLUE: '蓝色',
       OCEAN: '深海蓝',
-      PINK: '粉色',
       ROSE: '玫瑰粉',
+      WARMGRAY2C: 'Warm Gray 2 C 暖灰',
     },
     completedQuantity: 0,
     factoryId: 1,
@@ -149,7 +173,7 @@ it('shows finished products side by side with their scheduled board colors and e
         unit: '张',
       }],
       targetBackColor: 'BLUE',
-      targetFrontColor: 'PINK',
+      targetFrontColor: 'WARMGRAY2C',
       unit: '条',
     }, {
       color: '紫色',
@@ -179,8 +203,7 @@ it('shows finished products side by side with their scheduled board colors and e
   expect(cell(finished!, '成品')).toContain('DZ2400033');
   expect(cell(finished!, '成品规格')).toContain('1830×610×4mm');
   expect(cell(finished!, '成品规格')).toContain('TPE');
-  expect(cell(finished!, '成品颜色')).toContain('粉色');
-  expect(cell(finished!, '成品颜色')).toContain('蓝色');
+  expect(cell(finished!, '成品颜色')).toBe('正面 Warm Gray 2 C 暖灰 / 反面 BLUE（蓝色）');
   expect(cell(finished!, '板材颜色')).toContain('玫瑰粉');
   expect(cell(finished!, '板材颜色')).toContain('深海蓝');
   expect(cell(finished!, '订单需求')).toBe('4,491 条');

@@ -1,50 +1,70 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 
-import { currency } from './model';
+import { currency, employeeGrossLabel } from './model';
 import PayrollReportTable from './PayrollReportTable.vue';
 
 type Dimension = 'company' | 'department' | 'region';
+interface Ranking {
+  cashGross: number;
+  detail: string;
+  gross: number;
+  key: string;
+  label: string;
+  net: number;
+  people: number;
+}
 
 const props = defineProps<{
   composition: readonly { amount: number; label: string }[];
-  employerContribution: null | number;
-  payBeforeEmployer: null | number;
-  rankings: readonly {
-    detail: string;
-    gross: number;
-    key: string;
-    label: string;
-    net: number;
-    people: number;
-  }[];
+  employerFund: null | number;
+  employerSocial: null | number;
+  rankings: readonly Ranking[];
   scopeLabel: string;
 }>();
 
-const emit = defineEmits<{ selectGroup: [key: string] }>();
+const emit = defineEmits<{
+  selectGroup: [key: string];
+  showCompositionTrend: [];
+}>();
 const dimension = defineModel<Dimension>('dimension', { required: true });
 const dimensions = [
   { label: '部门', value: 'department' },
   { label: '区域', value: 'region' },
-  { label: '公司', value: 'company' },
+  { label: '归属公司', value: 'company' },
 ] as const;
+const netLabel = '员工实发工资';
 const columns = [
   { key: 'label', label: '分组' },
   { key: 'detail', label: '组织归属' },
-  { format: 'currency' as const, key: 'gross', label: '应发' },
-  { format: 'currency' as const, key: 'net', label: '实发' },
+  { format: 'currency' as const, key: 'cashGross', label: employeeGrossLabel },
+  { format: 'currency' as const, key: 'net', label: netLabel },
 ];
 const previewCount = 6;
 const expanded = ref(false);
 const rankings = computed(() =>
-  props.rankings.toSorted((first, second) => second.gross - first.gross),
+  props.rankings.toSorted(
+    (first, second) => second.cashGross - first.cashGross,
+  ),
+);
+const sameGrossAndNet = computed(() =>
+  props.rankings.every(({ cashGross, net }) => cashGross === net),
 );
 const preview = computed(() => rankings.value.slice(0, previewCount));
+const tableRows = computed(() =>
+  rankings.value.map(({ key, label, detail, cashGross, net }) => ({
+    key,
+    label,
+    detail,
+    cashGross,
+    net,
+  })),
+);
 const fullColumns = computed(() =>
   columns.filter(({ key }) => key !== 'detail' || dimension.value !== 'region'),
 );
 const rankScale = computed(() =>
-  amountScale(rankings.value.map(({ gross }) => gross)),
+  amountScale(rankings.value.flatMap(({ cashGross, net }) => [cashGross, net])),
 );
 const compositionScale = computed(() =>
   amountScale(props.composition.map(({ amount }) => amount)),
@@ -74,6 +94,14 @@ function displayAmount(value: null | number) {
   return value === null ? '—' : currency(value);
 }
 
+function rankingLabel({ cashGross, detail, label, net }: Ranking) {
+  const group = detail ? `${label}，${detail}` : label;
+  const grossAmount = currency(cashGross);
+  return sameGrossAndNet.value
+    ? `筛选${group}，${employeeGrossLabel}与${netLabel}均为${grossAmount}`
+    : `筛选${group}，${employeeGrossLabel}${grossAmount}，${netLabel}${currency(net)}`;
+}
+
 function chooseDimension(value: Dimension) {
   dimension.value = value;
   expanded.value = false;
@@ -81,12 +109,12 @@ function chooseDimension(value: Dimension) {
 </script>
 
 <template>
-  <div class="breakdown">
+  <div class="payroll-breakdown">
     <section class="breakdown-card">
       <header class="card-heading">
         <div>
           <h2>组织薪酬对比</h2>
-          <p>{{ scopeLabel }} · 按应发金额排序</p>
+          <p>{{ scopeLabel }} · 按员工应发工资排序</p>
         </div>
         <div class="dimension-switch" role="group" aria-label="组织对比维度">
           <button
@@ -109,34 +137,57 @@ function chooseDimension(value: Dimension) {
         >
           <PayrollReportTable
             :columns="fullColumns"
-            :rows="rankings"
+            :rows="tableRows"
             action="筛选此组"
             empty="当前范围内暂无组织薪酬数据。"
             @select="emit('selectGroup', $event)"
           />
         </div>
-        <ul v-else class="amount-list">
-          <li v-for="item in preview" :key="item.key">
-            <button
-              type="button"
-              class="amount-row rank-group"
-              :aria-label="`筛选${item.label}${item.detail ? `，${item.detail}` : ''}，应发${currency(item.gross)}`"
-              @click="emit('selectGroup', item.key)"
-            >
-              <span class="row-label">
-                <strong>{{ item.label }}</strong>
-                <small v-if="item.detail">{{ item.detail }}</small>
-              </span>
-              <span class="amount-value">{{ currency(item.gross) }}</span>
-              <span
-                class="amount-track"
-                :class="{ negative: item.gross < 0 }"
-                :style="barStyle(item.gross, rankScale)"
-                aria-hidden="true"
-              ></span>
-            </button>
-          </li>
-        </ul>
+        <template v-else>
+          <div class="rank-legend">
+            <span v-if="sameGrossAndNet">
+              当前各组{{ employeeGrossLabel }}与{{ netLabel }}金额一致
+            </span>
+            <template v-else>
+              <span>{{ employeeGrossLabel }}</span>
+              <span class="rank-net">{{ netLabel }}</span>
+            </template>
+          </div>
+          <ul class="amount-list">
+            <li v-for="item in preview" :key="item.key">
+              <button
+                type="button"
+                class="amount-row rank-group"
+                :aria-label="rankingLabel(item)"
+                @click="emit('selectGroup', item.key)"
+              >
+                <span class="row-label">
+                  <strong>{{ item.label }}</strong>
+                  <small v-if="item.detail">{{ item.detail }}</small>
+                </span>
+                <span class="rank-values">
+                  <span class="amount-value">{{
+                    currency(item.cashGross)
+                  }}</span>
+                  <span v-if="!sameGrossAndNet" class="amount-value rank-net">
+                    {{ currency(item.net) }}
+                  </span>
+                </span>
+                <span class="rank-tracks" aria-hidden="true">
+                  <span
+                    class="amount-track"
+                    :style="barStyle(item.cashGross, rankScale)"
+                  ></span>
+                  <span
+                    v-if="!sameGrossAndNet"
+                    class="amount-track rank-net"
+                    :style="barStyle(item.net, rankScale)"
+                  ></span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </template>
 
         <div class="rank-footer">
           <span>选择分组可筛选看板</span>
@@ -154,49 +205,68 @@ function chooseDimension(value: Dimension) {
     </section>
 
     <section class="breakdown-card">
-      <header class="card-heading">
-        <div>
-          <h2>薪酬构成</h2>
-          <p>按工资表已导入项目汇总，金额单位为元</p>
-        </div>
-      </header>
+      <slot name="composition">
+        <header class="card-heading">
+          <div>
+            <h2>员工薪酬构成</h2>
+            <p>按工资表员工工资项目汇总，金额单位为元</p>
+          </div>
+          <button
+            type="button"
+            class="text-action"
+            @click="emit('showCompositionTrend')"
+          >
+            查看构成趋势
+          </button>
+        </header>
 
-      <ul v-if="composition.length" class="amount-list breakdown-composition">
-        <li v-for="item in composition" :key="item.label" class="amount-row">
-          <span>{{ item.label }}</span>
-          <span class="amount-value">{{ currency(item.amount) }}</span>
-          <span
-            class="amount-track"
-            :class="{ negative: item.amount < 0 }"
-            :style="barStyle(item.amount, compositionScale)"
-            aria-hidden="true"
-          ></span>
-        </li>
-      </ul>
-      <p v-else class="empty">当前范围内暂无薪酬项目数据。</p>
+        <ul v-if="composition.length" class="amount-list breakdown-composition">
+          <li v-for="item in composition" :key="item.label" class="amount-row">
+            <span>{{ item.label }}</span>
+            <span class="amount-value">{{ currency(item.amount) }}</span>
+            <span
+              class="amount-track"
+              :class="{ negative: item.amount < 0 }"
+              :style="barStyle(item.amount, compositionScale)"
+              aria-hidden="true"
+            ></span>
+          </li>
+        </ul>
+        <p v-else class="empty">当前范围内暂无薪酬项目数据。</p>
+      </slot>
 
-      <dl
-        v-if="employerContribution !== null || payBeforeEmployer !== null"
+      <div
+        v-if="employerSocial !== null || employerFund !== null"
         class="related-amounts"
       >
-        <div>
-          <dt>单位缴费（社保、公积金）</dt>
-          <dd>{{ displayAmount(employerContribution) }}</dd>
-        </div>
-        <div>
-          <dt>应发工资（扣除单位缴费）</dt>
-          <dd>{{ displayAmount(payBeforeEmployer) }}</dd>
-        </div>
-      </dl>
+        <h3>单位承担费用</h3>
+        <dl>
+          <div>
+            <dt>单位社保</dt>
+            <dd>{{ displayAmount(employerSocial) }}</dd>
+          </div>
+          <div>
+            <dt>单位公积金</dt>
+            <dd>{{ displayAmount(employerFund) }}</dd>
+          </div>
+        </dl>
+      </div>
     </section>
   </div>
 </template>
 
 <style scoped>
-.breakdown {
+.payroll-breakdown {
+  --rank-net-color: #087f8c;
+
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr));
   gap: 16px;
+  min-width: 0;
+}
+
+:global(.dark .payroll-breakdown) {
+  --rank-net-color: #2dd4bf;
 }
 
 .breakdown-card {
@@ -231,7 +301,9 @@ function chooseDimension(value: Dimension) {
 
 .dimension-switch {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  max-width: 100%;
   padding: 3px;
   background: var(--board-tint, hsl(var(--muted)));
   border-radius: 7px;
@@ -250,6 +322,36 @@ function chooseDimension(value: Dimension) {
   color: var(--board-accent, hsl(var(--primary)));
   background: var(--board-panel, hsl(var(--card)));
   box-shadow: 0 1px 2px hsl(var(--foreground) / 12%);
+}
+
+.rank-legend,
+.rank-legend span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  align-items: center;
+}
+
+.rank-legend {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--board-muted, hsl(var(--muted-foreground)));
+}
+
+.rank-legend span {
+  gap: 6px;
+}
+
+.rank-legend span::before {
+  width: 8px;
+  height: 8px;
+  content: '';
+  background: var(--amount-color, var(--board-accent, hsl(var(--primary))));
+  border-radius: 2px;
+}
+
+.rank-net {
+  --amount-color: var(--rank-net-color);
 }
 
 .amount-list {
@@ -299,6 +401,20 @@ function chooseDimension(value: Dimension) {
   text-align: right;
 }
 
+.rank-values,
+.rank-tracks {
+  display: grid;
+  gap: 3px;
+}
+
+.rank-values .rank-net {
+  color: var(--amount-color);
+}
+
+.rank-tracks {
+  grid-column: 1 / -1;
+}
+
 .amount-track {
   position: relative;
   grid-column: 1 / -1;
@@ -318,7 +434,7 @@ function chooseDimension(value: Dimension) {
 .amount-track::before {
   inset-inline-start: var(--bar-offset);
   width: var(--bar-width);
-  background: var(--board-accent, hsl(var(--primary)));
+  background: var(--amount-color, var(--board-accent, hsl(var(--primary))));
   border-radius: inherit;
 }
 
@@ -358,7 +474,7 @@ function chooseDimension(value: Dimension) {
   text-underline-offset: 3px;
 }
 
-.breakdown button:focus-visible {
+.payroll-breakdown button:focus-visible {
   outline: 2px solid var(--board-accent, hsl(var(--primary)));
   outline-offset: 2px;
 }
@@ -371,15 +487,24 @@ function chooseDimension(value: Dimension) {
 }
 
 .related-amounts {
-  display: grid;
-  gap: 8px;
   padding-top: 13px;
   margin: 15px 0 0;
   font-size: 12px;
   border-top: 1px solid var(--board-line, hsl(var(--border)));
 }
 
-.related-amounts > div {
+.related-amounts h3 {
+  margin: 0 0 8px;
+  font-weight: 650;
+}
+
+.related-amounts dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.related-amounts dl > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
   gap: 5px 10px;
@@ -399,11 +524,5 @@ function chooseDimension(value: Dimension) {
   padding: 18px 0;
   margin: 0;
   font-size: 13px;
-}
-
-@media (max-width: 900px) {
-  .breakdown {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

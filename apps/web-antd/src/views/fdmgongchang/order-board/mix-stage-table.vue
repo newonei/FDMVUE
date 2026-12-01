@@ -10,7 +10,7 @@ import { Button, Tag } from 'ant-design-vue';
 import { dateText, num, specText } from '../production-order/shared';
 import { TASK_STAGE_LABELS } from '../shared/schedule';
 import { sizeText } from '../stage-stock/model';
-import { quantityText, stateColors, taskStatus } from './stage-detail-format';
+import { productColorText, quantityText, stateColors, taskStatus } from './stage-detail-format';
 
 const props = defineProps<{
   colorLabels?: Api.Order['colorLabels'];
@@ -35,16 +35,6 @@ const rows = computed(() => props.rows.map((row) => {
 
 function colorText(value?: null | string) {
   return value ? props.colorLabels?.[value] || value : '';
-}
-
-function finishedColor(item: Api.Item) {
-  const front = colorText(item.targetFrontColor);
-  const back = colorText(item.targetBackColor);
-  const hasDifferentColors = front && back && front !== back;
-  if ((item.targetColorMode === 'DUAL' && (front || back)) || hasDifferentColors) {
-    return `正面 ${front || '—'} / 反面 ${back || '—'}`;
-  }
-  return front || back || colorText(item.color) || '—';
 }
 
 function finishedSpec(item: Api.Item) {
@@ -91,7 +81,7 @@ function toggleItem(id: number) {
               <span v-if="item.productCode" class="mt-1 block break-words font-normal text-muted-foreground">{{ item.productCode }}</span>
             </th>
             <td class="break-words">{{ finishedSpec(item) }}</td>
-            <td class="break-words">{{ finishedColor(item) }}</td>
+            <td class="break-words">{{ productColorText(item, colorLabels) }}</td>
             <td>
               <div v-for="color in boardColors" :key="color" class="break-words">{{ color }}</div>
               <span v-if="boardColors.length === 0" class="text-muted-foreground">—</span>

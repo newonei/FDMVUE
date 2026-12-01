@@ -2,12 +2,44 @@ import type {
   PayrollAmountField,
   PayrollDelivery,
   PayrollDeliveryStatus,
+  PayrollEmployeeMatch,
+  PayrollOrganization,
   PayrollStatisticField,
-  PayrollTextField,
   PayrollValues,
 } from '#/api/fdmplatform/payroll';
 
 export const payrollRegions = ['洛阳', '黄石', '武汉'] as const;
+
+export const employeeGrossLabel = '员工应发工资（扣除单位缴费）';
+
+export function payrollPayerLabel(value?: null | string) {
+  return value?.trim() || '待确认';
+}
+
+export function payrollPayingCompanies(
+  organizations: readonly PayrollOrganization[],
+  selected?: null | string,
+) {
+  const values = new Set(
+    organizations.flatMap(({ payingCompany }) =>
+      typeof payingCompany === 'string' ? [payingCompany.trim()] : [],
+    ),
+  );
+  if (typeof selected === 'string') values.add(selected);
+  return [...values].toSorted((left, right) =>
+    payrollPayerLabel(left).localeCompare(payrollPayerLabel(right), 'zh-CN'),
+  );
+}
+
+export function employeeGrossPay(
+  gross: number,
+  {
+    employerFund = 0,
+    employerSocial = 0,
+  }: { employerFund?: number; employerSocial?: number },
+) {
+  return gross - employerSocial - employerFund;
+}
 
 export const fields = [
   ['seq', '序号'],
@@ -45,15 +77,18 @@ export const fields = [
   ['tax', '个税'],
   ['otherDeduction', '其他扣款'],
   ['net', '实发数'],
+  ['payingCompany', '发薪公司'],
+  ['employeeNo', '工号'],
 ] as const satisfies ReadonlyArray<readonly [keyof PayrollValues, string]>;
 
 const textFields = new Set<keyof PayrollValues>([
   'company',
   'department',
+  'employeeNo',
   'joined',
   'left',
   'name',
-] satisfies PayrollTextField[]);
+]);
 const statisticFields = new Set<keyof PayrollValues>([
   'seq',
   'tenure',
@@ -63,29 +98,58 @@ const statisticFields = new Set<keyof PayrollValues>([
   'deductionDays',
 ] satisfies PayrollStatisticField[]);
 
-export const incomeGroups = [
-  { title: '固定薪酬', color: '#70435d', keys: ['base', 'grade', 'tenurePay'] },
+export const employeeIncomeGroups = [
   {
-    title: '绩效与奖金',
+    color: '#70435d',
+    key: 'fixed',
+    keys: ['base', 'grade', 'tenurePay'],
+    title: '固定薪酬',
+  },
+  {
+    color: '#28776f',
+    key: 'commission',
+    keys: ['commission'],
+    title: '提成',
+  },
+  {
     color: '#b38198',
-    keys: ['performance', 'beeAward', 'bonus', 'commission', 'priorBonus'],
+    key: 'bonus',
+    keys: ['bonus', 'beeAward', 'priorBonus'],
+    title: '奖金',
   },
   {
-    title: '津贴及其他',
+    color: '#436aa8',
+    key: 'performance',
+    keys: ['performance'],
+    title: '绩效工资',
+  },
+  {
     color: '#666f8b',
+    key: 'allowance',
     keys: ['shiftAllowance', 'otherAllowance', 'adjustment', 'otherAddition'],
+    title: '津贴及其他',
   },
   {
-    title: '单位缴费',
-    color: '#a6b4a5',
-    keys: ['employerSocial', 'employerFund'],
+    color: '#b48262',
+    key: 'attendanceDeduction',
+    keys: ['attendanceDeduction'],
+    title: '考勤扣款',
   },
-  { title: '考勤扣款', color: '#b48262', keys: ['attendanceDeduction'] },
 ] as const satisfies ReadonlyArray<{
   color: string;
+  key: string;
   keys: readonly PayrollAmountField[];
   title: string;
 }>;
+
+export type EmployeeIncomeGroupKey =
+  (typeof employeeIncomeGroups)[number]['key'];
+
+export const incomeGroups = [
+  ...employeeIncomeGroups,
+  { title: '单位社保', color: '#799b91', keys: ['employerSocial'] },
+  { title: '单位公积金', color: '#9aa8bc', keys: ['employerFund'] },
+] as const;
 
 export const deductionFields = [
   'priorPaid',
@@ -127,6 +191,42 @@ export const monthLabel = (month: string) =>
 export const validMonth = (month: string) =>
   /^20\d{2}-(0[1-9]|1[0-2])$/.test(month);
 
+export function payrollEmployeeOptionKey({
+  employeeKey,
+  region,
+}: Pick<PayrollEmployeeMatch, 'employeeKey' | 'region'>) {
+  return JSON.stringify([employeeKey, region ?? '']);
+}
+
+export function payrollEmployeeOption(row: PayrollEmployeeMatch) {
+  const employeeNo = row.employeeNo?.trim();
+  const candidateNo = row.candidateEmployeeNo?.trim();
+  const recordedNo = row.recordedEmployeeNo?.trim();
+  const payers = (row.payingCompanies ?? []).map((value) =>
+    payrollPayerLabel(value),
+  );
+  const organization = [row.region, row.company, row.department]
+    .filter(Boolean)
+    .join(' / ');
+  const period =
+    row.firstMonth === row.lastMonth
+      ? row.firstMonth
+      : `${row.firstMonth} 至 ${row.lastMonth}`;
+  return {
+    label: employeeNo ? `${row.name} · 工号 ${employeeNo}` : row.name,
+    metadata: [
+      ...(employeeNo || !candidateNo ? [] : [`工号 ${candidateNo} 待核实`]),
+      ...(employeeNo || !recordedNo
+        ? []
+        : [`原表工号 ${recordedNo}（未核实）`]),
+      `发薪公司 ${payers.join('、') || payrollPayerLabel()}`,
+      `工资记录 ${period}`,
+      ...(organization ? [`归属 ${organization}`] : []),
+    ],
+    value: payrollEmployeeOptionKey(row),
+  };
+}
+
 export function currentMonth() {
   const date = new Date();
   const parts = new Intl.DateTimeFormat('en', {
@@ -167,6 +267,7 @@ export function total(
 }
 
 export function fieldValue(row: PayrollValues, key: keyof PayrollValues) {
+  if (key === 'payingCompany') return payrollPayerLabel(row.payingCompany);
   const value = row[key];
   if (value === '' || value === null || value === undefined) return '—';
   if (key === 'performanceFactor')
@@ -202,9 +303,14 @@ export async function downloadBlankTemplate(month: string) {
   const instructions = utils.aoa_to_sheet([
     ['字段', '填写说明'],
     ['所属区域', `填写子公司所属区域，如 ${payrollRegions.join('、')}。`],
-    ['所属公司', '填写该区域内的子公司名称。'],
+    ['所属公司', '填写员工工资归属的公司。'],
     ['部门', '填写员工在钉钉组织架构中的部门名称。'],
     ['姓名', '填写钉钉组织架构中的员工姓名，系统按姓名和部门核对。'],
+    [
+      '发薪公司',
+      '可选。填写实际付款的公司。留空时采用导入页面提供的批次默认值。',
+    ],
+    ['工号', '可选。填写钉钉工号，使用文本格式保留前导零。'],
   ]);
   instructions['!cols'] = [{ wch: 14 }, { wch: 56 }];
   utils.book_append_sheet(workbook, instructions, '填写说明');

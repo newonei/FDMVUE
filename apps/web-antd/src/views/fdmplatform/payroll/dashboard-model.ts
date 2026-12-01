@@ -1,3 +1,5 @@
+import type { EmployeeIncomeGroupKey } from './model';
+
 import type {
   PayrollDepartmentMonth,
   PayrollIncome,
@@ -5,14 +7,32 @@ import type {
   PayrollOrganization,
 } from '#/api/fdmplatform/payroll';
 
-import { incomeGroups, monthOffset } from './model';
+import {
+  employeeGrossPay,
+  employeeIncomeGroups,
+  incomeGroups,
+  monthOffset,
+} from './model';
 
 export type DashboardGrain = 'month' | 'quarter' | 'year';
+export type DashboardTrendMetric =
+  | 'amount'
+  | 'averageNet'
+  | 'composition'
+  | 'employer'
+  | 'people';
 export type OrganizationDimension = 'company' | 'department' | 'region';
 
 export interface DashboardRange {
   endMonth: string;
   startMonth: string;
+}
+
+export interface EmployeeIncomeComposition {
+  amounts: Record<EmployeeIncomeGroupKey, null | number>;
+  /** Employee gross pay less the sum of recorded income components, in cents. */
+  difference: null | number;
+  total: null | number;
 }
 
 const periodMonths = { month: 1, quarter: 3, year: 12 };
@@ -56,7 +76,31 @@ export function payrollChange(value: null | number, prior?: null | number) {
   return (value - prior) / Math.abs(prior);
 }
 
-export function dashboardTotals(rows: PayrollMonthlyAnalytics[]) {
+function employeeIncomeComposition(
+  income: PayrollIncome,
+  cashGross: null | number,
+): EmployeeIncomeComposition {
+  const entries = employeeIncomeGroups.map(
+    ({ key, keys }) =>
+      [
+        key,
+        cashGross === null
+          ? null
+          : keys.reduce((sum, field) => sum + (income[field] ?? 0), 0),
+      ] as const,
+  );
+  const amounts = Object.fromEntries(
+    entries,
+  ) as EmployeeIncomeComposition['amounts'];
+  const total = entries.reduce((sum, [, amount]) => sum + (amount ?? 0), 0);
+  return {
+    amounts,
+    difference: cashGross === null ? null : cashGross - total,
+    total: cashGross === null ? null : total,
+  };
+}
+
+export function dashboardTotals(rows: readonly PayrollMonthlyAnalytics[]) {
   let gross = 0;
   let net = 0;
   let people = 0;
@@ -72,11 +116,15 @@ export function dashboardTotals(rows: PayrollMonthlyAnalytics[]) {
     }
   }
   const recordedMonths = rows.length;
-  const employer = (income.employerSocial ?? 0) + (income.employerFund ?? 0);
+  const employerSocial = income.employerSocial ?? 0;
+  const employerFund = income.employerFund ?? 0;
+  const cashGross = recordedMonths ? employeeGrossPay(gross, income) : null;
   return {
     averageNet: people ? Math.round(net / people) : null,
-    cashGross: recordedMonths ? gross - employer : null,
-    employer: recordedMonths ? employer : null,
+    cashGross,
+    composition: employeeIncomeComposition(income, cashGross),
+    employerFund: recordedMonths ? employerFund : null,
+    employerSocial: recordedMonths ? employerSocial : null,
     gross: recordedMonths ? gross : null,
     income,
     net: recordedMonths ? net : null,
@@ -129,7 +177,9 @@ export function dashboardPeriods(
         return undefined;
       return {
         ...dashboardTotals(rowsAt(shifted)),
+        endMonth: monthOffset(endMonth, offset),
         label: periodLabel(monthOffset(key, offset), grain),
+        startMonth: monthOffset(startMonth, offset),
       };
     }
 
@@ -146,6 +196,31 @@ export function dashboardPeriods(
   });
 }
 
+export function dashboardLatestMonth(
+  range: DashboardRange | undefined,
+  rows: PayrollMonthlyAnalytics[],
+) {
+  let latest: PayrollMonthlyAnalytics | undefined;
+  for (const row of rows) {
+    if (
+      range &&
+      row.month >= range.startMonth &&
+      row.month <= range.endMonth &&
+      (!latest || row.month > latest.month)
+    ) {
+      latest = row;
+    }
+  }
+  const previousMonth = latest ? monthOffset(latest.month, -1) : undefined;
+  const previous =
+    previousMonth && rows.find((row) => row.month === previousMonth);
+  return {
+    current: dashboardTotals(latest ? [latest] : []),
+    month: latest?.month,
+    previous: dashboardTotals(previous ? [previous] : []),
+  };
+}
+
 export function dashboardOrganizations(
   rows: PayrollDepartmentMonth[],
   dimension: OrganizationDimension,
@@ -153,6 +228,7 @@ export function dashboardOrganizations(
   const results = new Map<
     string,
     {
+      cashGross: number;
       detail: string;
       gross: number;
       key: string;
@@ -179,6 +255,7 @@ export function dashboardOrganizations(
       dimension === 'department' ? `${regionLabel} / ${company}` : '';
     const key = JSON.stringify(organization);
     const item = results.get(key) ?? {
+      cashGross: 0,
       detail,
       gross: 0,
       key,
@@ -188,11 +265,13 @@ export function dashboardOrganizations(
       people: 0,
     };
     item.gross += gross;
+    item.cashGross += employeeGrossPay(gross, row);
     item.net += net;
     item.people += people;
     results.set(key, item);
   }
   return [...results.values()].toSorted(
-    (a, b) => b.gross - a.gross || a.label.localeCompare(b.label, 'zh-CN'),
+    (a, b) =>
+      b.cashGross - a.cashGross || a.label.localeCompare(b.label, 'zh-CN'),
   );
 }

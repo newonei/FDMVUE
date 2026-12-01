@@ -44,7 +44,11 @@ export type PayrollTextField =
 
 export type PayrollValues = Record<PayrollAmountField, number> &
   Record<PayrollStatisticField, null | number> &
-  Record<PayrollTextField, string> & { region?: string };
+  Record<PayrollTextField, string> & {
+    employeeNo?: null | string;
+    payingCompany?: null | string;
+    region?: string;
+  };
 
 export type PayrollRow = PayrollValues & { employeeKey: string; id: string };
 
@@ -73,6 +77,7 @@ export interface PayrollMonthlyTotals {
 export interface PayrollOrganization {
   company: string;
   department: string;
+  payingCompany?: string;
   region?: string;
 }
 
@@ -82,10 +87,14 @@ export interface PayrollAnalyticsOptions {
 }
 
 export interface PayrollEmployeeMatch extends PayrollOrganization {
+  candidateEmployeeNo?: null | string;
   employeeKey: string;
+  employeeNo?: null | string;
   firstMonth: string;
   lastMonth: string;
   name: string;
+  payingCompanies?: string[];
+  recordedEmployeeNo?: null | string;
 }
 
 export interface PayrollEmployeeMonth {
@@ -100,7 +109,10 @@ export interface PayrollMonthlyAnalytics extends PayrollMonthlyTotals {
 }
 
 export interface PayrollDepartmentMonth
-  extends PayrollMonthlyTotals, PayrollOrganization {}
+  extends PayrollMonthlyTotals, PayrollOrganization {
+  employerFund: number;
+  employerSocial: number;
+}
 
 interface PayrollYearRange {
   endYear?: number;
@@ -115,6 +127,8 @@ interface PayrollMonthRange {
 interface PayrollAnalyticsScope {
   company?: string;
   department?: string;
+  /** Omitted selects all payers. Empty selects records pending confirmation. */
+  payingCompany?: string;
   region?: string;
 }
 
@@ -127,6 +141,97 @@ export interface PayrollRangeQuery extends PayrollAnalyticsScope {
 interface PayrollRangePage {
   page: number;
   pageSize: number;
+}
+
+interface PayrollReconciliationAmounts {
+  /** All reconciliation amounts are integer cents. */
+  calculatedNet: number;
+  deductionTotal: number;
+  /** Calculated net pay minus the imported net pay. */
+  difference: number;
+  gross: number;
+  net: number;
+}
+
+export type PayrollSourceMatchStatus = 'INSUFFICIENT' | 'MATCHED' | 'MISMATCH';
+
+export interface PayrollSourceMatchCounts {
+  insufficient: number;
+  matched: number;
+  mismatch: number;
+}
+
+export interface PayrollReconciliationBatch extends PayrollReconciliationAmounts {
+  absoluteDifference: number;
+  importedAt: null | number | string;
+  mismatchCount: number;
+  month: string;
+  rowCount: number;
+  source: string;
+  sourceMatchCounts?: PayrollSourceMatchCounts;
+  version: number;
+}
+
+export interface PayrollReconciliationSummary {
+  batches: PayrollReconciliationBatch[];
+  mismatchRows: number;
+  sourceMatchCounts?: PayrollSourceMatchCounts;
+  tolerance: number;
+  totalRows: number;
+  unlinkedMismatchRows: number;
+  unlinkedRows: number;
+  unlinkedSourceMatchCounts?: PayrollSourceMatchCounts;
+}
+
+interface PayrollHistoricalSource {
+  grossColumn: string;
+  netColumn: string;
+  rows: number[];
+  sheet: string;
+  workbook: string;
+}
+
+export interface PayrollReconciliationRow
+  extends PayrollOrganization, PayrollReconciliationAmounts {
+  employerFund: null | number;
+  employerSocial: null | number;
+  historicalDifference?: null | number;
+  historicalSource?: null | PayrollHistoricalSource;
+  id: string;
+  month: string;
+  name: string;
+  otherDeduction: null | number;
+  personalFund: null | number;
+  personalSocial: null | number;
+  priorPaid: null | number;
+  sourceMatchStatus?: PayrollSourceMatchStatus;
+  tax: null | number;
+  version: number;
+}
+
+export type PayrollReconciliationQuery = PayrollRangePage &
+  (
+    | { month: string; scope?: never; version: number }
+    | { month?: never; scope?: 'unlinked'; version?: never }
+  ) & {
+    payingCompany?: string;
+    sourceMatchStatus?: PayrollSourceMatchStatus;
+  };
+
+export function getPayrollReconciliationBatches(payingCompany?: string) {
+  return requestClient.get<PayrollReconciliationSummary>(
+    `${base}/reconciliation/batches`,
+    { params: { payingCompany } },
+  );
+}
+
+export function getPayrollReconciliationRows(
+  params: PayrollReconciliationQuery,
+) {
+  return requestClient.get<{
+    items: PayrollReconciliationRow[];
+    total: number;
+  }>(`${base}/reconciliation/rows`, { params });
 }
 
 export function getPayrollAnalyticsOptions() {
@@ -290,10 +395,14 @@ export function getPayrollHistory(rowId: string) {
   });
 }
 
-export function previewPayrollImport(file: File, month: string) {
+export function previewPayrollImport(
+  file: File,
+  month: string,
+  payingCompany?: string,
+) {
   return requestClient.upload<PayrollImportPreview>(
     `${base}/import/preview`,
-    { file, month },
+    { file, month, ...(payingCompany ? { payingCompany } : {}) },
     { timeout: 60_000 },
   );
 }
@@ -302,12 +411,26 @@ export function commitPayrollImport(
   file: File,
   month: string,
   version: PayrollBatch['version'],
+  payingCompany?: string,
 ) {
   return requestClient.upload<PayrollBatch>(
     `${base}/import/commit`,
-    { file, month, version: String(version) },
+    {
+      file,
+      month,
+      version: String(version),
+      ...(payingCompany ? { payingCompany } : {}),
+    },
     { timeout: 60_000 },
   );
+}
+
+export function updatePayrollPayingCompany(params: {
+  payingCompany: string;
+  previousPayingCompany: string;
+  rowId: string;
+}) {
+  return requestClient.put<boolean>(`${base}/rows/paying-company`, params);
 }
 
 export function getPayrollSettings() {

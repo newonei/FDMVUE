@@ -11,8 +11,10 @@
   --page: #f6f5f7;
 
   width: 100%;
+  min-width: 0;
   min-height: 100%;
   padding: clamp(16px, 2.2vw, 32px);
+  container: payroll-workspace / inline-size;
   color: var(--ink);
   background: var(--page);
 }
@@ -74,6 +76,7 @@ button:disabled {
 
 .page-intro {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   align-items: center;
   justify-content: space-between;
@@ -118,6 +121,25 @@ button:disabled {
 
 .button:not(:disabled):hover {
   background: var(--subtle);
+}
+
+.reconciliation-shortcut {
+  gap: 8px;
+  padding-block: 5px;
+  text-align: left;
+}
+
+.reconciliation-shortcut span {
+  display: grid;
+  gap: 1px;
+  line-height: 1.35;
+}
+
+.reconciliation-shortcut small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: normal;
 }
 
 .button.primary {
@@ -914,6 +936,16 @@ tr:hover td {
   margin-bottom: 13px;
 }
 
+.import-payer {
+  width: 100%;
+  margin-bottom: 13px;
+}
+
+.import-payer input,
+.payer-edit input {
+  flex: 1;
+}
+
 .drop-zone {
   position: relative;
   display: grid;
@@ -1176,6 +1208,36 @@ tr:hover td {
   color: var(--muted);
 }
 
+.employee-payer,
+.payer-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.employee-payer p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.employee-payer span {
+  color: var(--muted);
+}
+
+.payer-edit .filter {
+  flex: 1 1 220px;
+}
+
+.payer-edit .callout {
+  flex-basis: 100%;
+}
+
 .detail-totals {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1311,10 +1373,6 @@ tr:hover td {
 }
 
 @media (max-width: 720px) {
-  .page-intro {
-    flex-wrap: wrap;
-  }
-
   .payroll-nav button {
     padding-inline: 7px;
     font-size: 12px;

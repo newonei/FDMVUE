@@ -105,8 +105,20 @@ function display(
 </template>
 
 <style scoped>
+.report-table {
+  min-width: 0;
+  max-width: 100%;
+  container: payroll-table / inline-size;
+}
+
 .table-scroll {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.table-scroll:focus-visible {
+  outline: 2px solid var(--accent-text, hsl(var(--ring)));
+  outline-offset: -2px;
 }
 
 table {
@@ -174,5 +186,16 @@ button:disabled {
 
 .table-link:hover {
   text-decoration: underline;
+}
+
+@container payroll-table (max-width: 560px) {
+  th,
+  td {
+    padding: 9px 12px;
+  }
+
+  .pagination {
+    padding-inline: 12px;
+  }
 }
 </style>

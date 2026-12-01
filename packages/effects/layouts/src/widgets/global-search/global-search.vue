@@ -147,9 +147,11 @@ defineExpose({
         </div>
       </template>
     </Modal>
-    <div
+    <button
       v-if="showButton"
-      class="group flex h-8 cursor-pointer items-center gap-3 rounded-2xl border-none bg-none px-2 py-0.5 outline-hidden md:bg-accent"
+      :aria-label="$t('ui.widgets.search.title')"
+      class="group flex h-8 cursor-pointer items-center gap-3 rounded-2xl border-none bg-none px-2 py-0.5 outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:bg-accent"
+      type="button"
       @click="toggleOpen()"
     >
       <Search
@@ -168,6 +170,6 @@ defineExpose({
         <kbd>K</kbd>
       </span>
       <span v-else></span>
-    </div>
+    </button>
   </div>
 </template>

@@ -145,6 +145,11 @@
     }
   },
   "widgets": {
+    "headerTools": {
+      "label": "Header tools",
+      "previous": "Show previous header tools",
+      "next": "Show more header tools"
+    },
     "document": "Document",
     "profile": "Profile",
     "qa": "Q&A",

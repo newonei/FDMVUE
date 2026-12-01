@@ -11,7 +11,9 @@
   --subtle: var(--board-tint);
 
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  min-width: 0;
   color: var(--board-ink);
 }
 
@@ -33,13 +35,14 @@
 
 .board-scope {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.45fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.45fr);
   gap: 12px;
 }
 
 .board-scope label,
 .range-label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   min-width: 0;
   font-size: 12px;
@@ -171,6 +174,17 @@
   gap: 12px;
 }
 
+.board-summary-heading p {
+  margin-top: 3px;
+}
+
+.metric-comparison {
+  margin: 5px 0 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--board-muted);
+}
+
 .board-metric {
   display: flex;
   gap: 12px;
@@ -180,6 +194,35 @@
 
 .board-metric > div {
   min-width: 0;
+}
+
+.board-contributions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  padding: 8px 14px;
+  margin: -6px 0 0;
+  font-size: 13px;
+  background: var(--board-panel);
+  border: 1px solid var(--board-line);
+  border-radius: 8px;
+}
+
+.board-contributions > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.board-contributions dt {
+  color: var(--board-muted);
+}
+
+.board-contributions dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .metric-icon {
@@ -216,7 +259,7 @@
 .board-metric strong {
   display: block;
   margin-top: 5px;
-  font-size: clamp(15px, 1.65vw, 24px);
+  font-size: clamp(18px, 2.3cqi, 24px);
   font-weight: 750;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.025em;
@@ -268,6 +311,10 @@
   margin-bottom: 10px;
 }
 
+.board-breakdown > :last-child {
+  margin-top: 12px;
+}
+
 .board-report {
   overflow: hidden;
 }
@@ -280,28 +327,28 @@
   padding: 8px 0;
 }
 
-@media (max-width: 1150px) {
+@container payroll-workspace (max-width: 1100px) {
   .board-metric {
     gap: 8px;
     padding-inline: 12px;
   }
 }
 
-@media (max-width: 840px) {
+@container payroll-workspace (max-width: 940px) {
   .board-scope,
   .board-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .employee-filter {
+    grid-column: 1 / -1;
+  }
 }
 
-@media (max-width: 520px) {
+@container payroll-workspace (max-width: 540px) {
   .board-filters,
   .board-trend {
     padding-inline: 12px;
-  }
-
-  .board-metric {
-    flex-direction: column;
   }
 
   .metric-icon {
@@ -313,5 +360,12 @@
   .board-filter-footer,
   .board-periods {
     align-items: flex-start;
+  }
+}
+
+@container payroll-workspace (max-width: 420px) {
+  .board-scope,
+  .board-metrics {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

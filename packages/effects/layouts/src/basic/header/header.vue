@@ -1,8 +1,14 @@
 <script lang="ts" setup>
-import { computed, useSlots } from 'vue';
+import { computed, nextTick, ref, useId, useSlots } from 'vue';
 
 import { useRefresh } from '@vben/hooks';
-import { LockKeyhole, LogOut, RotateCw } from '@vben/icons';
+import {
+  ChevronLeft,
+  ChevronRight,
+  LockKeyhole,
+  LogOut,
+  RotateCw,
+} from '@vben/icons';
 import { $t } from '@vben/locales';
 import { preferences, usePreferences } from '@vben/preferences';
 import { useAccessStore } from '@vben/stores';
@@ -14,7 +20,7 @@ import {
   VbenTooltip,
 } from '@vben-core/shadcn-ui';
 
-import { useMagicKeys, whenever } from '@vueuse/core';
+import { useMagicKeys, useResizeObserver, whenever } from '@vueuse/core';
 
 import {
   GlobalSearch,
@@ -68,6 +74,75 @@ const {
 } = usePreferences();
 const slots = useSlots();
 const { refresh } = useRefresh();
+const accountDockId = useId();
+const toolViewportId = useId();
+const toolbar = ref<HTMLElement>();
+const toolsViewport = ref<HTMLElement>();
+const toolItems = ref<HTMLElement>();
+const accountDock = ref<HTMLElement>();
+const toolsOverflow = ref(false);
+const canScrollPrevious = ref(false);
+const canScrollNext = ref(false);
+
+function updateToolScroll() {
+  const viewport = toolsViewport.value;
+  if (!viewport) return;
+  const end = viewport.scrollWidth - viewport.clientWidth;
+  canScrollPrevious.value = toolsOverflow.value && viewport.scrollLeft > 1;
+  canScrollNext.value = toolsOverflow.value && viewport.scrollLeft < end - 1;
+}
+
+function measureTools() {
+  if (!toolbar.value?.clientWidth || !toolItems.value || !accountDock.value)
+    return;
+  // The account is in exactly one of these two containers.
+  const width = toolItems.value.scrollWidth + accountDock.value.offsetWidth;
+  const overflowing = width > toolbar.value.clientWidth + 1;
+  if (overflowing === toolsOverflow.value) {
+    updateToolScroll();
+    return;
+  }
+
+  const active = document.activeElement;
+  const accountFocused =
+    active instanceof HTMLElement &&
+    Boolean(active.closest('[data-header-account]'));
+  toolsOverflow.value = overflowing;
+  void nextTick(() => {
+    if (!overflowing && toolsViewport.value) toolsViewport.value.scrollLeft = 0;
+    if (accountFocused && active !== document.activeElement)
+      active.focus({ preventScroll: true });
+    updateToolScroll();
+  });
+}
+
+useResizeObserver([toolbar, toolItems, accountDock], measureTools);
+
+function scrollTools(direction: -1 | 1) {
+  const viewport = toolsViewport.value;
+  const canScroll =
+    direction < 0 ? canScrollPrevious.value : canScrollNext.value;
+  if (!viewport || !canScroll) return;
+  viewport.scrollBy({
+    left: direction * Math.max(32, viewport.clientWidth * 0.75),
+  });
+}
+
+function revealFocusedTool(event: FocusEvent) {
+  const viewport = toolsViewport.value;
+  if (
+    !toolsOverflow.value ||
+    !viewport ||
+    !(event.target instanceof HTMLElement) ||
+    event.target === viewport
+  )
+    return;
+  const bounds = viewport.getBoundingClientRect();
+  const item = event.target.getBoundingClientRect();
+  if (item.left < bounds.left) viewport.scrollLeft += item.left - bounds.left;
+  else if (item.right > bounds.right)
+    viewport.scrollLeft += item.right - bounds.right;
+}
 
 const showLockInHeader = computed(
   () =>
@@ -307,90 +382,150 @@ function clearPreferencesAndLogout() {
   >
     <slot name="menu"></slot>
   </div>
-  <div class="flex h-full min-w-0 shrink-0 items-center">
-    <template v-for="slot in rightSlots" :key="slot.name">
-      <slot :name="slot.name">
-        <template v-if="slot.name === 'global-search'">
-          <GlobalSearch
-            :enable-shortcut-key="globalSearchShortcutKey"
-            :menus="accessStore.accessMenus"
-            class="mr-1 sm:mr-4"
-          />
-        </template>
+  <div ref="toolbar" class="header-toolbar" data-header-toolbar>
+    <button
+      v-if="toolsOverflow"
+      :aria-controls="toolViewportId"
+      :aria-label="$t('ui.widgets.headerTools.previous')"
+      :disabled="!canScrollPrevious"
+      :title="$t('ui.widgets.headerTools.previous')"
+      class="header-tool-page"
+      data-header-tools-previous
+      type="button"
+      @click="scrollTools(-1)"
+    >
+      <ChevronLeft aria-hidden="true" class="size-4" />
+    </button>
+    <div
+      :id="toolViewportId"
+      ref="toolsViewport"
+      :aria-label="$t('ui.widgets.headerTools.label')"
+      :class="{ 'header-tools-scroll': toolsOverflow }"
+      :tabindex="toolsOverflow ? 0 : undefined"
+      class="header-tools-viewport"
+      data-header-tools-viewport
+      role="group"
+      @focusin="revealFocusedTool"
+      @keydown.left.self.prevent="scrollTools(-1)"
+      @keydown.right.self.prevent="scrollTools(1)"
+      @scroll.passive="updateToolScroll"
+    >
+      <div ref="toolItems" class="header-tool-items">
+        <template v-for="slot in rightSlots" :key="slot.name">
+          <Teleport
+            v-if="slot.name === 'user-dropdown'"
+            :disabled="!toolsOverflow"
+            :to="`#${accountDockId}`"
+            defer
+          >
+            <div class="header-tool-item" data-header-account>
+              <slot :name="slot.name"></slot>
+            </div>
+          </Teleport>
+          <div v-else class="header-tool-item">
+            <slot :name="slot.name">
+              <template v-if="slot.name === 'global-search'">
+                <GlobalSearch
+                  :enable-shortcut-key="globalSearchShortcutKey"
+                  :menus="accessStore.accessMenus"
+                  class="mr-1 sm:mr-4"
+                />
+              </template>
 
-        <template v-else-if="slot.name === 'preferences'">
-          <VbenTooltip side="bottom">
-            <template #trigger>
-              <PreferencesButton
-                class="mr-1"
-                @clear-preferences-and-logout="clearPreferencesAndLogout"
-              />
-            </template>
-            {{ $t('preferences.title') }}
-          </VbenTooltip>
+              <template v-else-if="slot.name === 'preferences'">
+                <VbenTooltip side="bottom">
+                  <template #trigger>
+                    <PreferencesButton
+                      class="mr-1"
+                      @clear-preferences-and-logout="clearPreferencesAndLogout"
+                    />
+                  </template>
+                  {{ $t('preferences.title') }}
+                </VbenTooltip>
+              </template>
+              <template v-else-if="slot.name === 'theme-toggle'">
+                <VbenTooltip side="bottom">
+                  <template #trigger>
+                    <ThemeToggle class="mt-0.5 mr-1" />
+                  </template>
+                  {{ $t('preferences.theme.title') }}
+                </VbenTooltip>
+              </template>
+              <template v-else-if="slot.name === 'language-toggle'">
+                <VbenTooltip side="bottom">
+                  <template #trigger>
+                    <LanguageToggle class="mr-1" />
+                  </template>
+                  {{ $t('preferences.widget.languageToggle') }}
+                </VbenTooltip>
+              </template>
+              <template v-else-if="slot.name === 'fullscreen'">
+                <VbenFullScreen
+                  class="mr-1"
+                  :tooltip="$t('preferences.widget.fullscreen')"
+                />
+              </template>
+              <template v-else-if="slot.name === 'timezone'">
+                <TimezoneButton class="mt-0.5 mr-1" />
+              </template>
+              <template v-else-if="slot.name === 'lock-screen-btn'">
+                <VbenIconButton
+                  class="mr-1"
+                  :tooltip="$t('ui.widgets.lockScreen.title')"
+                  @click="handleOpenLock"
+                >
+                  <LockKeyhole class="size-4" />
+                </VbenIconButton>
+              </template>
+              <template v-else-if="slot.name === 'logout-btn'">
+                <VbenIconButton
+                  class="mr-1"
+                  :tooltip="$t('common.logout')"
+                  @click="handleLogout"
+                >
+                  <LogOut class="size-4" />
+                </VbenIconButton>
+              </template>
+              <template v-else-if="slot.name === 'notification'">
+                <VbenTooltip side="bottom">
+                  <template #trigger>
+                    <Notification class="mr-1" />
+                  </template>
+                  {{ $t('preferences.widget.notification') }}
+                </VbenTooltip>
+              </template>
+              <template v-else-if="slot.name === 'refresh'">
+                <VbenIconButton
+                  class="my-0 mr-1 rounded-md"
+                  :tooltip="$t('preferences.widget.refresh')"
+                  @click="refresh"
+                >
+                  <RotateCw class="size-4" />
+                </VbenIconButton>
+              </template>
+            </slot>
+          </div>
         </template>
-        <template v-else-if="slot.name === 'theme-toggle'">
-          <VbenTooltip side="bottom">
-            <template #trigger>
-              <ThemeToggle class="mt-0.5 mr-1" />
-            </template>
-            {{ $t('preferences.theme.title') }}
-          </VbenTooltip>
-        </template>
-        <template v-else-if="slot.name === 'language-toggle'">
-          <VbenTooltip side="bottom">
-            <template #trigger>
-              <LanguageToggle class="mr-1" />
-            </template>
-            {{ $t('preferences.widget.languageToggle') }}
-          </VbenTooltip>
-        </template>
-        <template v-else-if="slot.name === 'fullscreen'">
-          <VbenFullScreen
-            class="mr-1"
-            :tooltip="$t('preferences.widget.fullscreen')"
-          />
-        </template>
-        <template v-else-if="slot.name === 'timezone'">
-          <TimezoneButton class="mt-0.5 mr-1" />
-        </template>
-        <template v-else-if="slot.name === 'lock-screen-btn'">
-          <VbenIconButton
-            class="mr-1"
-            :tooltip="$t('ui.widgets.lockScreen.title')"
-            @click="handleOpenLock"
-          >
-            <LockKeyhole class="size-4" />
-          </VbenIconButton>
-        </template>
-        <template v-else-if="slot.name === 'logout-btn'">
-          <VbenIconButton
-            class="mr-1"
-            :tooltip="$t('common.logout')"
-            @click="handleLogout"
-          >
-            <LogOut class="size-4" />
-          </VbenIconButton>
-        </template>
-        <template v-else-if="slot.name === 'notification'">
-          <VbenTooltip side="bottom">
-            <template #trigger>
-              <Notification class="mr-1" />
-            </template>
-            {{ $t('preferences.widget.notification') }}
-          </VbenTooltip>
-        </template>
-        <template v-else-if="slot.name === 'refresh'">
-          <VbenIconButton
-            class="my-0 mr-1 rounded-md"
-            :tooltip="$t('preferences.widget.refresh')"
-            @click="refresh"
-          >
-            <RotateCw class="size-4" />
-          </VbenIconButton>
-        </template>
-      </slot>
-    </template>
+      </div>
+    </div>
+    <button
+      v-if="toolsOverflow"
+      :aria-controls="toolViewportId"
+      :aria-label="$t('ui.widgets.headerTools.next')"
+      :disabled="!canScrollNext"
+      :title="$t('ui.widgets.headerTools.next')"
+      class="header-tool-page"
+      data-header-tools-next
+      type="button"
+      @click="scrollTools(1)"
+    >
+      <ChevronRight aria-hidden="true" class="size-4" />
+    </button>
+    <div
+      :id="accountDockId"
+      ref="accountDock"
+      class="header-account-dock"
+    ></div>
   </div>
 </template>
 <style lang="scss" scoped>
@@ -404,5 +539,64 @@ function clearPreferencesAndLogout() {
 
 .menu-align-end {
   --menu-align: end;
+}
+
+.header-toolbar,
+.header-tools-viewport,
+.header-tool-items,
+.header-tool-item,
+.header-account-dock {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.header-toolbar,
+.header-tools-viewport {
+  min-width: 0;
+}
+
+.header-tool-items,
+.header-tool-item,
+.header-account-dock,
+.header-tool-page {
+  flex: none;
+}
+
+.header-tool-items {
+  width: max-content;
+}
+
+.header-tools-scroll {
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.header-tools-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.header-tool-page {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 32px;
+  border-radius: 6px;
+}
+
+.header-tool-page:not(:disabled):hover {
+  color: hsl(var(--accent-foreground));
+  background: hsl(var(--accent));
+}
+
+.header-tool-page:disabled {
+  opacity: 0.35;
+}
+
+.header-tools-viewport:focus-visible,
+.header-tool-page:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
 }
 </style>

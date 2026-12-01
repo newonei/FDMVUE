@@ -127,6 +127,11 @@
     }
   },
   "widgets": {
+    "headerTools": {
+      "label": "頂欄工具",
+      "previous": "查看前面的頂欄工具",
+      "next": "查看更多頂欄工具"
+    },
     "document": "文件",
     "qa": "問題 & 幫助",
     "setting": "設定",

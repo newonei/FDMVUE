@@ -145,6 +145,11 @@
     }
   },
   "widgets": {
+    "headerTools": {
+      "label": "顶栏工具",
+      "previous": "查看前面的顶栏工具",
+      "next": "查看更多顶栏工具"
+    },
     "document": "文档",
     "profile": "个人中心",
     "qa": "问题 & 帮助",

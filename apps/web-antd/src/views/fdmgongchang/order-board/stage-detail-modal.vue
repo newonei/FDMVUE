@@ -11,7 +11,7 @@ import { dateText, num, specText } from '../production-order/shared';
 import { TASK_STAGE_LABELS } from '../shared/schedule';
 import MixStageTable from './mix-stage-table.vue';
 import { deliveryProgress, stageDetails } from './model';
-import { quantityText, stateColors, taskStatus } from './stage-detail-format';
+import { productColorText, quantityText, stateColors, taskStatus } from './stage-detail-format';
 
 const props = defineProps<{
   failed: boolean;
@@ -35,12 +35,14 @@ const logistics = computed(() => outbound.value || stockIn.value);
 const sharedTasks = computed(() => details.value?.rows.some(({ step }) => step?.sharedTaskCount));
 const products = computed(() => new Map(details.value?.rows.map(({ item }) => [item.id, item])));
 const productRows = computed(() => (details.value?.rows ?? []).map((row) => ({
-  ...row, progress: deliveryProgress(row.item, outbound.value),
+  ...row,
+  color: productColorText(row.item, props.order?.colorLabels),
+  progress: deliveryProgress(row.item, outbound.value),
 })));
-const taskRows = computed(() => (details.value?.rows ?? []).flatMap(({ item, step }) =>
+const taskRows = computed(() => productRows.value.flatMap(({ color, item, step }) =>
   (step?.tasks ?? []).flatMap((task) => [
-    { item, parentId: undefined, task },
-    ...(task.children ?? []).map((child) => ({ item, parentId: task.id, task: child })),
+    { color, item, parentId: undefined, task },
+    ...(task.children ?? []).map((child) => ({ color, item, parentId: task.id, task: child })),
   ]),
 ));
 </script>
@@ -86,11 +88,12 @@ const taskRows = computed(() => (details.value?.rows ?? []).flatMap(({ item, ste
           />
           <template v-else>
             <div class="stage-table-wrap">
-              <table aria-label="工序产品明细" class="stage-table" :class="logistics ? 'min-w-[740px]' : 'min-w-[1100px]'">
+              <table aria-label="工序产品明细" class="stage-table" :class="logistics ? 'min-w-[840px]' : 'min-w-[1200px]'">
                 <thead>
                   <tr>
                     <th scope="col">产品</th>
                     <th scope="col">产品编码</th>
+                    <th scope="col" class="min-w-24">色号</th>
                     <th scope="col">规格</th>
                     <th scope="col">状态</th>
                     <th scope="col" class="amount">订单需求</th>
@@ -112,9 +115,10 @@ const taskRows = computed(() => (details.value?.rows ?? []).flatMap(({ item, ste
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="{ item, progress, stage: lineStage, step } in productRows" :key="item.id">
+                  <tr v-for="{ color, item, progress, stage: lineStage, step } in productRows" :key="item.id">
                     <th scope="row">{{ item.productName }}</th>
                     <td>{{ item.productCode || '—' }}</td>
+                    <td>{{ color }}</td>
                     <td>{{ specText(item) || '—' }}</td>
                     <td><Tag :color="stateColors[lineStage.state]" class="m-0">{{ lineStage.text }}</Tag></td>
                     <td class="amount">{{ quantityText(item.quantity, item.unit) }}</td>
@@ -140,10 +144,11 @@ const taskRows = computed(() => (details.value?.rows ?? []).flatMap(({ item, ste
             <section v-if="!logistics && taskRows.length" class="space-y-2">
               <h3 class="mb-0 text-sm font-semibold">排单任务明细</h3>
               <div class="stage-table-wrap">
-                <table aria-label="排单任务明细" class="stage-table min-w-[950px]">
+                <table aria-label="排单任务明细" class="stage-table min-w-[1050px]">
                   <thead>
                     <tr>
                       <th scope="col">产品</th>
+                      <th scope="col" class="min-w-24">色号</th>
                       <th scope="col">排单任务</th>
                       <th scope="col">归属原任务</th>
                       <th scope="col">排单日期</th>
@@ -155,8 +160,9 @@ const taskRows = computed(() => (details.value?.rows ?? []).flatMap(({ item, ste
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="{ item, parentId, task } in taskRows" :key="`${item.id}-${task.id}`">
+                    <tr v-for="{ color, item, parentId, task } in taskRows" :key="`${item.id}-${task.id}`">
                       <td>{{ item.productName }}</td>
+                      <td>{{ color }}</td>
                       <th scope="row">{{ parentId ? '补产任务' : task.children?.length ? '原任务' : '排单任务' }} #{{ task.id }}</th>
                       <td>{{ parentId ? `#${parentId}` : '—' }}</td>
                       <td>{{ dateText(task.workDate) || '—' }}</td>

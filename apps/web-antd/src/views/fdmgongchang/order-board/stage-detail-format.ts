@@ -21,6 +21,24 @@ export function quantityText(value: null | number | string | undefined, unit?: n
   return [quantities.format(num(value)), unit].filter(Boolean).join(' ');
 }
 
+export function productColorText(item: Api.Item, labels?: Api.Order['colorLabels']) {
+  function withLabel(value?: null | string) {
+    const code = value?.trim();
+    if (!code) return '';
+    const label = labels?.[code]?.trim();
+    if (!label) return code;
+    const labelIncludesCode = label.replaceAll(/\s/g, '').toUpperCase().startsWith(code.replaceAll(/\s/g, '').toUpperCase());
+    return labelIncludesCode ? label : `${code}（${label}）`;
+  }
+
+  const front = withLabel(item.targetFrontColor);
+  const back = withLabel(item.targetBackColor);
+  if ((front || back) && (item.targetColorMode === 'DUAL' || (front && back && front !== back))) {
+    return `正面 ${front || '—'} / 反面 ${back || '—'}`;
+  }
+  return front || back || withLabel(item.color) || '—';
+}
+
 export function taskStatus(task: Api.StepTask) {
   if (task.attained) return { color: 'success', label: '已达标' };
   if (task.status === 'DONE') return { color: 'warning', label: '良品未达标' };
