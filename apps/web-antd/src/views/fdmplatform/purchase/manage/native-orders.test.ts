@@ -346,7 +346,14 @@ vi.mock('ant-design-vue', () => {
         default: () => [],
       },
       columns: {
-        type: Array as PropType<{ key: string }[]>,
+        type: Array as PropType<
+          {
+            customRender?: (cell: {
+              record: Record<string, unknown>;
+            }) => string;
+            key: string;
+          }[]
+        >,
         default: () => [],
       },
     },
@@ -358,7 +365,13 @@ vi.mock('ant-design-vue', () => {
             'article',
             { 'data-order-id': record.id },
             props.columns.map((column) =>
-              ctx.slots.bodyCell?.({ record, column }),
+              h(
+                'span',
+                { 'data-column': column.key },
+                column.customRender
+                  ? column.customRender({ record })
+                  : ctx.slots.bodyCell?.({ record, column }),
+              ),
             ),
           ),
         ),
@@ -371,6 +384,26 @@ vi.mock('ant-design-vue', () => {
     }),
     Button: button,
     Card: block,
+    Checkbox: defineComponent({
+      props: { checked: Boolean, disabled: Boolean },
+      emits: ['update:checked'],
+      setup:
+        (props, { emit, slots }) =>
+        () =>
+          h('label', [
+            h('input', {
+              checked: props.checked,
+              disabled: props.disabled,
+              type: 'checkbox',
+              onChange: (event: Event) =>
+                emit(
+                  'update:checked',
+                  (event.target as HTMLInputElement).checked,
+                ),
+            }),
+            slots.default?.(),
+          ]),
+    }),
     Drawer: defineComponent({
       props: { open: Boolean },
       setup: (props, ctx) => () =>
@@ -380,7 +413,7 @@ vi.mock('ant-design-vue', () => {
     }),
     Empty: block,
     Progress: block,
-    Input: { Search: block },
+    Input: Object.assign(block, { Search: block }),
     Select: block,
     Space: block,
     Table: table,
@@ -422,7 +455,21 @@ vi.mock('ant-design-vue', () => {
     TabPane: block,
     Tabs: block,
     Tag: block,
-    Modal: { confirm: mocks.confirm, warning: vi.fn() },
+    Modal: Object.assign(
+      defineComponent({
+        props: { open: Boolean },
+        setup:
+          (props, { slots }) =>
+          () =>
+            props.open
+              ? h('section', { role: 'dialog' }, [
+                  slots.default?.(),
+                  slots.footer?.(),
+                ])
+              : null,
+      }),
+      { confirm: mocks.confirm, warning: vi.fn() },
+    ),
     message: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
   };
 });
@@ -565,7 +612,10 @@ describe('unified native purchase workspace', () => {
     );
     expect(host.querySelectorAll('[data-order-id]')).toHaveLength(6);
     expect(host.textContent).toContain('温州供应商');
-    expect(host.textContent).not.toContain('CG-3');
+    expect(
+      host.querySelector('[data-order-id="po-3"] [data-column="orderCode"]')
+        ?.textContent,
+    ).toBe('CG-3');
     const supplierLink = host.querySelector('a[href*="supplierId=supplier-1"]');
     expect(supplierLink?.textContent).toBe('温州供应商');
     expect(
@@ -590,6 +640,85 @@ describe('unified native purchase workspace', () => {
     await settle();
     expect(router.currentRoute.value.query.standaloneId).toBeUndefined();
     expect(router.currentRoute.value.query.contractId).toBe('jz-contract-9676');
+  });
+  it('shows default purchasing columns and saves optional contact and financial columns', async () => {
+    const [first, second, third, fourth] = nativeRows();
+    mocks.page.mockResolvedValue({
+      list: [
+        {
+          ...first,
+          orderCode: 'CG-20261008-TEST',
+          record: { ...first?.record, additionalAmount: '-5', currency: 'CNY' },
+          details: {
+            category: '原料',
+            additionalCategory: '运费',
+            additionalAmount: '12.34',
+            contactSnapshot: { name: '供应商经办人', phone: '0577-12345678' },
+          },
+          orderAmount: '125.15',
+          paidAmount: '100',
+          unpaidAmount: '25.15',
+          invoicedAmount: '100.22',
+        },
+        { ...second, noInvoice: true },
+        third,
+        {
+          ...fourth,
+          record: { ...fourth?.record, currency: 'USD' },
+          orderAmount: '100',
+          invoicedAmount: '110',
+        },
+      ],
+      total: 4,
+    });
+    const storageKey = 'fdm-list-table:procurement-orders::anonymous';
+    dispose.push(() => localStorage.removeItem(storageKey));
+    const { host } = await mount();
+    const cell = (key: string, row = 'po-1') =>
+      host.querySelector(`[data-order-id="${row}"] [data-column="${key}"]`)
+        ?.textContent;
+    expect(cell('orderCode')).toBe('CG-20261008-TEST');
+    expect(cell('category')).toBe('原料');
+    expect(cell('supplierContact')).toBeUndefined();
+    expect(cell('invoiceGap')).toBeUndefined();
+
+    click(host, '列设置');
+    await nextTick();
+    for (const label of [
+      '供应商联系人',
+      '联系方式',
+      '附加费用分类',
+      '附加费用金额',
+      '已付款金额',
+      '未付款金额',
+      '收票金额',
+      '收票差额',
+    ]) {
+      const checkbox = [...host.querySelectorAll('label')]
+        .find((element) => element.textContent?.trim() === label)
+        ?.querySelector('input');
+      expect(checkbox).toBeDefined();
+      checkbox?.click();
+    }
+    await nextTick();
+    click(host, '保存');
+    await nextTick();
+
+    expect(cell('supplierContact')).toBe('供应商经办人');
+    expect(cell('supplierContactInfo')).toBe('0577-12345678');
+    expect(cell('additionalCategory')).toBe('运费');
+    expect(cell('additionalAmount')).toBe('CNY 12.34');
+    expect(cell('paidAmount')).toBe('CNY 100.00');
+    expect(cell('unpaidAmount')).toBe('CNY 25.15');
+    expect(cell('invoicedAmount')).toBe('CNY 100.22');
+    expect(cell('invoiceGap')).toBe('CNY 24.93');
+    expect(cell('invoiceGap', 'po-2')).toBe('无需收票');
+    expect(cell('supplierContact', 'po-3')).toBe('—');
+    expect(cell('invoiceGap', 'po-3')).toBe('待核实');
+    expect(cell('invoiceGap', 'po-4')).toBe('USD -10.00');
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}').keys).toEqual(
+      expect.arrayContaining(['orderCode', 'category', 'invoiceGap']),
+    );
   });
   it('preserves a real list error and clears it after a successful retry', async () => {
     mocks.page.mockRejectedValueOnce(new Error('采购单不属于关联合同'));

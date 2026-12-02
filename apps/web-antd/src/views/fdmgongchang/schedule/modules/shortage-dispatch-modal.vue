@@ -426,9 +426,18 @@ async function release() {
                   <div v-if="row.reason" class="mt-1 text-sm text-muted-foreground">{{ row.reason }}</div>
                 </div>
                 <div v-if="row.quantity != null" class="tabular-nums">
-                  <span class="text-sm text-muted-foreground">{{ row.process === 'MIX' && row.output?.mixPlan ? '本单需用' : '计划产出' }}</span>
-                  <b class="ml-2 text-base">{{ formatQty(row.quantity) }} {{ row.unit }}</b>
-                  <template v-if="row.process === 'MIX' && row.output?.mixPlan">
+                  <span class="text-sm text-muted-foreground">{{ row.orderUseQuantity != null || (row.process === 'MIX' && row.output?.mixPlan) ? '本单需用' : '计划产出' }}</span>
+                  <b class="ml-2 text-base">{{ formatQty(row.orderUseQuantity ?? row.quantity) }} {{ row.unit }}</b>
+                  <template v-if="row.orderUseQuantity != null">
+                    <p class="mb-0 mt-1 text-sm text-muted-foreground">
+                      {{ row.process === 'SLICE' ? '整板预计开片' : '整批预计出片' }}
+                      {{ formatQty(row.quantity) }} {{ row.unit }}
+                    </p>
+                    <p v-if="num(row.surplusQuantity) > 0" class="mb-0 mt-1 text-sm text-muted-foreground">
+                      预计余片 {{ formatQty(row.surplusQuantity) }} {{ row.unit }}，按实际良品报工后入库存
+                    </p>
+                  </template>
+                  <template v-else-if="row.process === 'MIX' && row.output?.mixPlan">
                     <p v-if="row.output.mixPlan.wholeBatchBoards != null" class="mb-0 mt-1 text-sm text-muted-foreground">
                       <template v-if="row.output.recipeBatches != null">{{ formatQty(row.output.recipeBatches) }} 锅 · </template>
                       整锅预计出板 {{ formatQty(row.output.mixPlan.wholeBatchBoards) }} 张

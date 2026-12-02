@@ -246,6 +246,27 @@ describe('order-line shortage dispatch', () => {
     expect(released).toHaveBeenCalledExactlyOnceWith(9);
   });
 
+  it('shows whole-board and whole-sheet yields separately from the order use and surplus', async () => {
+    const current = plan();
+    api.preview.mockResolvedValueOnce(plan({
+      rows: [
+        { ...current.rows[0]!, quantity: '15', orderUseQuantity: '1' },
+        { ...current.rows[1]!, quantity: '30', orderUseQuantity: '1', surplusQuantity: '29' },
+        ...current.rows.slice(2),
+      ],
+    }));
+    await mount();
+
+    const rows = document.querySelectorAll('[aria-label="补产工序清单"] > li');
+    expect(rows[0]?.textContent).toContain('本单需用1 片');
+    expect(rows[0]?.textContent).toMatch(/整板预计开片\s+15 片/);
+    expect(rows[0]?.textContent).not.toContain('预计余片');
+    expect(rows[1]?.textContent).toContain('本单需用1 片');
+    expect(rows[1]?.textContent).toMatch(/整批预计出片\s+30 片/);
+    expect(rows[1]?.textContent).toContain('预计余片 29 片，按实际良品报工后入库存');
+    expect(rows[2]?.textContent).toContain('计划产出12 条');
+  });
+
   it('requires a fresh preview after adjusting a task, then submits the same date, worker and note', async () => {
     const current = plan();
     const edit = { rowKey: '20-slice', workDate: '2026-12-03', workerIds: [21], note: '反面到料后开工' };

@@ -197,13 +197,26 @@ function knownNumber(value: unknown): BigNumber | undefined {
   return number.isFinite() && !number.isNegative() ? number : undefined;
 }
 
+function orderCurrency(currency: unknown) {
+  return typeof currency === 'string' && currency.trim()
+    ? currency.trim()
+    : '币种未注明';
+}
+
 /** Missing accounting facts must stay unknown, including historical imported orders. */
 export function orderMoney(value: unknown, currency: unknown) {
-  const number = knownNumber(value);
-  if (!number) return '待核实';
-  const code =
-    typeof currency === 'string' && currency.trim() ? currency : undefined;
-  return money(number, code ?? '币种未注明');
+  return money(knownNumber(value), orderCurrency(currency), '待核实');
+}
+
+export function orderInvoiceGap(row: ProcurementOrderRow) {
+  if (row.noInvoice ?? row.details?.noInvoice) return '无需收票';
+  const amount = knownNumber(row.orderAmount ?? row.record.amount);
+  const invoiced = knownNumber(row.invoicedAmount);
+  return money(
+    amount && invoiced ? amount.minus(invoiced) : undefined,
+    orderCurrency(row.record.currency),
+    '待核实',
+  );
 }
 
 export function orderArrivalProgress(order: BusinessRecord) {

@@ -776,6 +776,10 @@ export namespace FdmgongchangOrderSplitApi {
     note?: null | string;
     side?: 'BACK' | 'BOTH' | 'FRONT' | null;
     quantity?: null | number | string;
+    /** 补单开片或立切时，本单需要的产出数量。quantity 为整批预计产出。 */
+    orderUseQuantity?: null | number | string;
+    /** 本次整批加工预计结余、可入库的数量。 */
+    surplusQuantity?: null | number | string;
     unit?: null | string;
     status: 'BLOCKED' | 'DONE' | 'READY';
     reason?: null | string;

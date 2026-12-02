@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { TableProps } from 'ant-design-vue';
+import type { TableColumnType, TableProps } from 'ant-design-vue';
 
+import type { LineColumn } from '../../components/line-table-model';
 import type { ActionDefinition } from '../../data';
 import type { CompletionScope } from '../../documents/completion-scope';
 import type { DocumentKind } from '../../documents/model';
@@ -147,6 +148,7 @@ import {
   orderArrivalProgress,
   orderCopySource,
   orderDetailsPayload,
+  orderInvoiceGap,
   orderMoney,
   orderPaymentProgress,
   orderRowDue,
@@ -177,24 +179,121 @@ const purchaseDateSortOrder = computed<'ascend' | 'descend' | null>(() => {
   if (order === undefined) return null;
   return order === 'ASC' ? 'ascend' : 'descend';
 });
-const orderColumns = computed(() => [
+type OrderListColumn = LineColumn &
+  TableColumnType<ProcurementOrderRow> & { fixed?: 'right' };
+
+const orderColumns = computed<OrderListColumn[]>(() => [
   { title: '操作/状态', key: 'flags', width: 130, locked: true },
   { title: '采购主题 / 供应商', key: 'supplier', width: 280, locked: true },
   { title: 'AI 审核', key: 'aiReview', width: 170, locked: true },
+  {
+    title: '采购单号',
+    key: 'orderCode',
+    width: 170,
+    ellipsis: true,
+    customRender: ({ record }) => {
+      const code = record.record.code;
+      return (
+        record.orderCode?.trim() ||
+        (typeof code === 'string' ? code.trim() : '') ||
+        '—'
+      );
+    },
+  },
+  {
+    title: '采购分类',
+    key: 'category',
+    width: 110,
+    ellipsis: true,
+    customRender: ({ record }) => record.details?.category?.trim() || '—',
+  },
   { title: '关联合同 / 客户', key: 'contract', width: 200 },
+  {
+    title: '供应商联系人',
+    key: 'supplierContact',
+    width: 130,
+    optional: true,
+    ellipsis: true,
+    customRender: ({ record }) =>
+      record.details?.contactSnapshot?.name?.trim() || '—',
+  },
+  {
+    title: '联系方式',
+    key: 'supplierContactInfo',
+    width: 160,
+    optional: true,
+    ellipsis: true,
+    customRender: ({ record }) => {
+      const contact = record.details?.contactSnapshot;
+      return contact?.phone?.trim() || contact?.email?.trim() || '—';
+    },
+  },
   {
     title: '采购日期',
     key: 'date',
     width: 110,
     sorter: true,
-    sortDirections: ['descend', 'ascend'] as ('ascend' | 'descend')[],
+    sortDirections: ['descend', 'ascend'],
     sortOrder: purchaseDateSortOrder.value,
   },
-  { title: '采购金额', key: 'amount', width: 140, align: 'right' as const },
+  {
+    title: '附加费用分类',
+    key: 'additionalCategory',
+    width: 140,
+    optional: true,
+    ellipsis: true,
+    customRender: ({ record }) =>
+      record.details?.additionalCategory?.trim() || '—',
+  },
+  {
+    title: '附加费用金额',
+    key: 'additionalAmount',
+    width: 140,
+    align: 'right',
+    optional: true,
+    customRender: ({ record }) =>
+      orderMoney(record.details?.additionalAmount, record.record.currency),
+  },
+  { title: '采购金额', key: 'amount', width: 140, align: 'right' },
+  {
+    title: '已付款金额',
+    key: 'paidAmount',
+    width: 140,
+    align: 'right',
+    optional: true,
+    customRender: ({ record }) =>
+      orderMoney(record.paidAmount, record.record.currency),
+  },
+  {
+    title: '未付款金额',
+    key: 'unpaidAmount',
+    width: 140,
+    align: 'right',
+    optional: true,
+    customRender: ({ record }) =>
+      orderMoney(record.unpaidAmount, record.record.currency),
+  },
+  {
+    title: '收票金额',
+    key: 'invoicedAmount',
+    width: 140,
+    align: 'right',
+    optional: true,
+    customRender: ({ record }) =>
+      orderMoney(record.invoicedAmount, record.record.currency),
+  },
+  {
+    title: '收票差额',
+    key: 'invoiceGap',
+    width: 140,
+    align: 'right',
+    optional: true,
+    customRender: ({ record }) => orderInvoiceGap(record),
+  },
   { title: '入库', key: 'received', width: 140 },
   { title: '付款', key: 'payment', width: 170 },
   { title: '操作状态', key: 'operation', width: 100 },
-  { title: '', key: 'action', width: 80, fixed: 'right' as const },
+  { title: '', key: 'action', width: 80, fixed: 'right' },
 ]);
 const {
   columns,

@@ -210,7 +210,10 @@ export interface ProcurementOrderView {
     accessories?: OrderAccessory[];
     /** 辅料情况说明，导出到采购单（金智「采购概要」） */
     accessoryNote?: string;
+    additionalAmount?: Decimal | null;
+    additionalCategory?: null | string;
     additionalLines?: OrderAdditionalLine[];
+    category?: null | string;
     clauseIds: string[];
     clauseSnapshots?: ProcurementSetting[];
     contactId?: string;
