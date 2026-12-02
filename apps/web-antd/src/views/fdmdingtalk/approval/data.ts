@@ -1,18 +1,17 @@
 import type { VbenFormSchema } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 
-import { beginOfDay, formatDateTime } from '@vben/utils';
+import dayjs from 'dayjs';
 
-import { getRangePickerDefaultProps } from '#/utils';
+import { APPROVAL_TIME_ZONE, formatApprovalTime } from '#/utils/approval-time';
+import { getRangePickerDefaultProps } from '#/utils/rangePickerProps';
 
 const DEFAULT_LOOKBACK_DAYS = 30;
 
 /** 当前用户审批单的搜索条件。 */
 export function useGridFormSchema(): VbenFormSchema[] {
-  const now = new Date();
-  const start = new Date(
-    now.getTime() - DEFAULT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
-  );
+  const now = dayjs().tz(APPROVAL_TIME_ZONE);
+  const start = now.subtract(DEFAULT_LOOKBACK_DAYS, 'day').startOf('day');
 
   return [
     {
@@ -30,10 +29,13 @@ export function useGridFormSchema(): VbenFormSchema[] {
       label: '发起时间',
       component: 'RangePicker',
       componentProps: {
-        ...getRangePickerDefaultProps(),
+        ...getRangePickerDefaultProps(now),
         allowClear: true,
       },
-      defaultValue: [formatDateTime(beginOfDay(start)), formatDateTime(now)],
+      defaultValue: [
+        formatApprovalTime(start.valueOf()),
+        formatApprovalTime(now.valueOf()),
+      ],
     },
   ];
 }
@@ -63,13 +65,13 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'createTime',
       title: '发起时间',
       minWidth: 175,
-      formatter: 'formatDateTime',
+      formatter: ({ cellValue }) => formatApprovalTime(cellValue),
     },
     {
       field: 'finishTime',
       title: '完成时间',
       minWidth: 175,
-      formatter: 'formatDateTime',
+      formatter: ({ cellValue }) => formatApprovalTime(cellValue),
     },
     {
       field: 'status',

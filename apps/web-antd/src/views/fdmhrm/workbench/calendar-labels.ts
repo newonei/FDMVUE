@@ -1,0 +1,15 @@
+export const calendarLabels: Record<string, string> = {
+  INTERVIEW: '面试安排',
+  ONBOARDING: '入职办理',
+  EXIT: '离职交接',
+  PROBATION: '试用转正',
+  TRANSFER: '异动办理',
+  GROWTH: '成长计划',
+  CLASS: '参加课程',
+  EXAM: '课程考核截止',
+  LEARNING_CERT: '学习证书到期',
+  TEACH: '授课或带教',
+  DOC_CONTRACT: '经办合同',
+  DOC_CERTIFICATE: '经办证照年审',
+  DOC_MISSING: '经办缺件',
+};

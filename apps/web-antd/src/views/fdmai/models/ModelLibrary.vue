@@ -207,7 +207,7 @@ const form = reactive<FdmAiApi.ModelSaveReq>({
   modality: 'TEXT',
   name: '',
   parameterSchema: '{\n  "type": "object",\n  "properties": {}\n}',
-  unitPrice: 0,
+  unitPrice: undefined,
 });
 
 const filteredRows = computed(() =>
@@ -509,7 +509,7 @@ function resetForm() {
     modality: 'TEXT',
     name: '',
     parameterSchema: '{\n  "type": "object",\n  "properties": {}\n}',
-    unitPrice: 0,
+    unitPrice: undefined,
   });
 }
 
@@ -529,7 +529,7 @@ function openEdit(record: unknown) {
     modality: model.modality,
     name: model.name,
     parameterSchema: model.parameterSchema || '{}',
-    unitPrice: model.unitPrice || 0,
+    unitPrice: model.unitPrice ?? undefined,
   });
   modalOpen.value = true;
 }

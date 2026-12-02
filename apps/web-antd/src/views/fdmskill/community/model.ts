@@ -4,8 +4,10 @@ import type {
   SkillVisibilityScope,
 } from '../../../api/fdmskill/community';
 
+export const MAX_SKILL_DEPARTMENTS = 100;
+
 export const visibilityLabels: Record<SkillVisibilityScope, string> = {
-  DEPARTMENTS: '本部门',
+  DEPARTMENTS: '指定部门',
   PRIVATE: '仅自己',
 };
 
@@ -30,8 +32,8 @@ export function ownsSkill(entry: CommunitySkill, userId?: string): boolean {
 export function skillVisibility(entry: CommunitySkill): SkillVisibility {
   const value = entry.visibility;
   return value?.scope === 'DEPARTMENTS' &&
-    value.departmentIds.length === 1 &&
-    positiveId(value.departmentIds[0])
+    value.departmentIds.length > 0 &&
+    value.departmentIds.every((id) => Boolean(positiveId(id)))
     ? value
     : { scope: 'PRIVATE', departmentIds: [] };
 }

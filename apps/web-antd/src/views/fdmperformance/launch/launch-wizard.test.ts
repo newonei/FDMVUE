@@ -303,8 +303,38 @@ describe('三步发起真实交互', () => {
     await click('确认发起 1 人考核');
     expect(api.batchLaunchAssessments).not.toHaveBeenCalled();
     expect(warning).toHaveBeenCalledWith(
-      '评分人关系已变化，请重新核对后再发起',
+      '任职或评分人关系已变化，请重新核对后再发起',
     );
+  });
+  it('岗位推荐保留手工勾选，按考核期末提交经办人核对的名单', async () => {
+    const employment = { asOf: '2026-09-30', positions: [], recommended: true };
+    api.getLaunchPreview.mockResolvedValue({ ...preview, persons: [
+      { ...preview.persons[0], confirmationKey: 'selected-manually' },
+      { ...preview.persons[1], confirmationKey: 'bad-supervisor', employment },
+      { userId: 5, userName: '匹配岗位', supervisorUserId: 9, employment, confirmationKey: 'matched' },
+    ]});
+    const { click, prepare, choose } = await mount();
+    await prepare();
+    expect(api.getLaunchPreview).toHaveBeenCalledWith(1, defaultPeriodKey('MONTH'));
+    await choose(0, 3);
+    await click('加入岗位匹配人员');
+    await click('下一步');
+    await click('确认发起 2 人考核');
+    expect(api.batchLaunchAssessments).toHaveBeenCalledWith(expect.objectContaining({
+      items: [expect.objectContaining({ userIds: [3,5], confirmedRoster: { 3:'selected-manually', 5:'matched' } })],
+    }));
+  });
+  it('提交前任职快照变化须重新确认', async () => {
+    const person = { ...preview.persons[0], confirmationKey: 'old' };
+    api.getLaunchPreview.mockResolvedValue({ ...preview, persons: [person] });
+    const { click, prepare, choose } = await mount();
+    await prepare();
+    await choose(0, 3);
+    await click('下一步');
+    api.getLaunchPreview.mockResolvedValue({ ...preview, persons: [{...person, confirmationKey:'new'}] });
+    await click('确认发起 1 人考核');
+    expect(api.batchLaunchAssessments).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledWith('任职或评分人关系已变化，请重新核对后再发起');
   });
   it('一键全选只勾选关系核验通过的人员', async () => {
     const { click, prepare } = await mount();

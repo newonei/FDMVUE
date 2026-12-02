@@ -18,6 +18,11 @@ import {
   getBusinessDocumentFiles,
 } from '#/api/fdmplatform/business-documents';
 import {
+  downloadReceiptApprovalFile,
+  getReceiptApprovalDocument,
+  getReceiptApprovalFiles,
+} from '#/api/fdmplatform/document-approval';
+import {
   downloadProcurementFile,
   getProcurementOrder,
 } from '#/api/fdmplatform/procurement';
@@ -28,7 +33,14 @@ import {
 } from '#/api/fdmplatform/procurement-finance';
 
 import FilePreviewButton from '../components/FilePreviewButton.vue';
-import { errorText, expenseCategoryLabel, label, money, rows } from '../data';
+import {
+  errorText,
+  expenseCategoryLabel,
+  label,
+  money,
+  receiptStatusLabel,
+  rows,
+} from '../data';
 import { formatTemporalField } from '../date-display';
 import {
   expenseStatus,
@@ -139,6 +151,30 @@ function financePreview(record: ProcurementFinanceRecord): PreviewDocument {
 
 async function readDocument(target: MyApprovalRow): Promise<PreviewDocument> {
   const { docType, id } = target;
+  if (docType === 'CUSTOMER_RECEIPT') {
+    const { approvalId } = target;
+    const receipt = await getReceiptApprovalDocument(approvalId);
+    return {
+      fields: [
+        ['回款单号', receipt.docNo],
+        ['关联合同', receipt.contractName || receipt.contractCode],
+        ['客户', receipt.customerName],
+        ['单据状态', receiptStatusLabel(receipt.status)],
+        ['回款金额', money(receipt.amount, receipt.currency, '—')],
+        ['折人民币', money(receipt.rmbAmount, 'CNY', '—')],
+        ['到账日期', formatTemporalField('receivedAt', receipt.receivedAt)],
+        ['到款方式', receipt.paymentMethod],
+        ['收款账户', receipt.accountRef],
+        ['实际到账账户', receipt.actualAccountName],
+      ],
+      async readFiles() {
+        const { items } = await getReceiptApprovalFiles(approvalId);
+        return fileLinks(items, 'receipt', (fileId) =>
+          downloadReceiptApprovalFile(approvalId, fileId),
+        );
+      },
+    };
+  }
   if (docType === 'SALES_CONTRACT') {
     const contract = await getContract(id);
     if (!contract?.id) throw new Error('未找到对应合同订单');

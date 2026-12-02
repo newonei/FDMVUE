@@ -399,10 +399,16 @@ export function previewPayrollImport(
   file: File,
   month: string,
   payingCompany?: string,
+  handoffIds?: number[],
 ) {
   return requestClient.upload<PayrollImportPreview>(
     `${base}/import/preview`,
-    { file, month, ...(payingCompany ? { payingCompany } : {}) },
+    {
+      file,
+      month,
+      ...(payingCompany ? { payingCompany } : {}),
+      ...(handoffIds?.length ? { handoffIds: handoffIds.join(',') } : {}),
+    },
     { timeout: 60_000 },
   );
 }
@@ -412,6 +418,7 @@ export function commitPayrollImport(
   month: string,
   version: PayrollBatch['version'],
   payingCompany?: string,
+  handoffIds?: number[],
 ) {
   return requestClient.upload<PayrollBatch>(
     `${base}/import/commit`,
@@ -420,10 +427,32 @@ export function commitPayrollImport(
       month,
       version: String(version),
       ...(payingCompany ? { payingCompany } : {}),
+      ...(handoffIds?.length ? { handoffIds: handoffIds.join(',') } : {}),
     },
     { timeout: 60_000 },
   );
 }
+export interface PayrollHandoff {
+  id: number;
+  trialId: number;
+  name: string;
+  kind: string;
+  period: string;
+  bookingPeriod: string;
+  grossCents: number;
+  netCents: number;
+  status: string;
+  appliedVersion?: number;
+}
+export const payrollHandoffs = (month: string, pageNo: number) =>
+  requestClient.get<{ list: PayrollHandoff[]; total: number }>(
+    `${base}/import/hr-handoffs`,
+    { params: { month, pageNo, pageSize: 10 } },
+  );
+export const payrollHandoffItems = (id: number) =>
+  requestClient.get<Record<string, number>>(`${base}/import/hr-handoff-items`, {
+    params: { id },
+  });
 
 export function updatePayrollPayingCompany(params: {
   payingCompany: string;

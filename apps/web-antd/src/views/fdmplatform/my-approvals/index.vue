@@ -55,6 +55,7 @@ const types: Record<ApprovalDocType, { icon: Component; label: string }> = {
   PURCHASE_ORDER: { icon: ListOrdered, label: '采购单' },
   REIMBURSEMENT: { icon: InspectionPanel, label: '费用报销' },
   PAYMENT: { icon: SvgWalletIcon, label: '采购付款' },
+  CUSTOMER_RECEIPT: { icon: SvgWalletIcon, label: '回款记录' },
 };
 const docTypes = Object.keys(types) as ApprovalDocType[];
 
@@ -264,7 +265,8 @@ function onApprovalChanged(
     selected.value = {
       ...selected.value,
       canAction: view.canAction,
-      status: view.state ?? view.status,
+      status:
+        view.status === 'STALE' ? view.status : (view.state ?? view.status),
     };
     if (scope.value === 'TODO' && !view.canAction) {
       continuationIndex.value = Math.max(0, selectedIndex.value);

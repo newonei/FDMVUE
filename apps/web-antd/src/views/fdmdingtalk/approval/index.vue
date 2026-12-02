@@ -6,7 +6,6 @@ import type { ActionItem } from '#/components/table-action/typing';
 import { computed, h, onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
-import { formatDateTime } from '@vben/utils';
 
 import {
   Alert,
@@ -28,7 +27,6 @@ import {
   Timeline,
   Typography,
 } from 'ant-design-vue';
-import dayjs from 'dayjs';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -39,6 +37,7 @@ import {
   getDingTalkApprovalTodoCount,
   rejectDingTalkApproval,
 } from '#/api/fdmdingtalk/approval';
+import { formatApprovalTime, parseApprovalFilterTime } from '#/utils/approval-time';
 
 import AttachmentList from './attachment-list.vue';
 import BusinessDocumentView from './business-document-view.vue';
@@ -212,14 +211,14 @@ function getPageParams(
   values: SearchFormValues,
 ): DingTalkApprovalApi.PageParams {
   const [startTime, endTime] = values.timeRange ?? [];
-  const parsedEndTime = toTimestamp(endTime);
+  const parsedEndTime = parseApprovalFilterTime(endTime);
   return {
     pageNo,
     pageSize,
     keyword: values.keyword?.trim() || undefined,
     processCode,
     scope: activeScope.value,
-    startTime: toTimestamp(startTime),
+    startTime: parseApprovalFilterTime(startTime),
     endTime:
       parsedEndTime === undefined
         ? undefined
@@ -235,12 +234,6 @@ function getEmptyPageResult(pageNo: number, pageSize: number) {
     scope: activeScope.value,
     total: 0,
   } satisfies DingTalkApprovalApi.ApprovalPageResult;
-}
-
-function toTimestamp(value?: string) {
-  if (!value) return undefined;
-  const time = dayjs(value);
-  return time.isValid() ? time.valueOf() : undefined;
 }
 
 function withSummaryDisplayFields(
@@ -574,9 +567,7 @@ function originatorText(row?: DingTalkApprovalApi.Approval) {
 }
 
 function formatTime(value?: number | string) {
-  return value === undefined || value === null || value === ''
-    ? '-'
-    : formatDateTime(value) || '-';
+  return formatApprovalTime(value) || '-';
 }
 
 function displayValue(value: unknown) {

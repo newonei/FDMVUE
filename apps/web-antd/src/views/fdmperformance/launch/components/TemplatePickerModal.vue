@@ -9,6 +9,7 @@ import { IconifyIcon } from '@vben/icons';
 import {
   Button,
   Checkbox,
+  DatePicker,
   Empty,
   Input,
   Modal,
@@ -19,8 +20,10 @@ import {
   Tooltip,
 } from 'ant-design-vue';
 
-import { getTemplateSelectPage } from '#/api/fdmperformance';
+import dayjs from 'dayjs';
+import { getTemplateCandidates, getTemplateSelectPage } from '#/api/fdmperformance';
 import { getSimpleDeptList } from '#/api/system/dept';
+import { getSimplePostList } from '#/api/system/post';
 
 import {
   PERFORMANCE_DEFAULT_PAGE_SIZE,
@@ -43,11 +46,32 @@ const emit = defineEmits<{
 
 const loading = ref(false);
 const departmentsLoaded = ref(false);
+const posts = ref<Array<{label: string; value: number}>>([]);
 const rows = ref<JixiaoApi.TemplateSelectItem[]>([]);
 const departments = ref<SystemDeptApi.Dept[]>([]);
 const draftSelected = ref<JixiaoApi.TemplateSelectItem[]>([]);
 const total = ref(0);
 let latestRequestId = 0;
+let candidateRequest = 0;
+const candidates = ref<Array<{label:string; value:number}>>([]);
+const candidateLoading = ref(false);
+const candidateError = ref(false);
+async function loadCandidates(word = '') {
+  const token = ++candidateRequest;
+  candidateLoading.value = true;
+  candidateError.value = false;
+  try {
+    const result = await getTemplateCandidates(word);
+    if (token === candidateRequest) candidates.value = result.map(u => ({label:`${u.name}（${u.login}）`, value:u.id}));
+  } catch {
+    if (token === candidateRequest) {
+      candidateError.value = true;
+      candidates.value = [];
+    }
+  } finally {
+    if (token === candidateRequest) candidateLoading.value = false;
+  }
+}
 const query = reactive<JixiaoApi.TemplateSelectPageParams>({
   deptId: undefined,
   keyword: '',
@@ -127,12 +151,17 @@ async function initialize() {
   total.value = 0;
   Object.assign(query, {
     deptId: undefined,
+    postId: undefined,
+    candidateUserId: undefined,
+    asOf: dayjs().endOf('month').format('YYYY-MM-DD'),
     keyword: '',
     pageNo: 1,
     pageSize: PERFORMANCE_DEFAULT_PAGE_SIZE,
     periodType: undefined,
   });
-  await Promise.allSettled([loadTemplates(), loadDepartments()]);
+  await Promise.allSettled([loadTemplates(), loadDepartments(), getSimplePostList().then(list => {
+    posts.value = list.flatMap(p => p.id == null ? [] : [{value:p.id, label:p.name}]);
+  })]);
 }
 
 function toggleTemplate(item: JixiaoApi.TemplateSelectItem) {
@@ -226,6 +255,15 @@ watch(
     <div class="picker-layout">
       <section class="template-browser">
         <div class="filter-row">
+          <Select
+            v-model:value="query.candidateUserId" :options="candidates" :loading="candidateLoading"
+            allow-clear show-search :filter-option="false" placeholder="按员工任职推荐考评表"
+            :not-found-content="candidateError ? '人员加载失败，请重新搜索' : '没有匹配的授权人员'"
+            @search="loadCandidates" @dropdown-visible-change="(open: boolean) => open && loadCandidates()"
+            @change="handleFilterChange"
+          />
+          <DatePicker v-if="query.candidateUserId" v-model:value="query.asOf" :allow-clear="false"
+            value-format="YYYY-MM-DD" placeholder="任职日期" title="任职日期，建议选择考核期末" @change="handleFilterChange" />
           <Input.Search
             v-model:value="query.keyword"
             allow-clear
@@ -238,6 +276,15 @@ watch(
             :options="PERIOD_OPTIONS"
             allow-clear
             placeholder="全部周期"
+            @change="handleFilterChange"
+          />
+          <Select
+            v-model:value="query.postId"
+            :options="posts"
+            allow-clear
+            option-filter-prop="label"
+            placeholder="按适用岗位"
+            show-search
             @change="handleFilterChange"
           />
           <Select
@@ -422,7 +469,7 @@ watch(
 
 .filter-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) 115px 130px;
+  grid-template-columns: repeat(2, minmax(120px, 1fr));
   gap: 10px;
   padding-bottom: 14px;
   border-bottom: 1px solid #edf0f4;

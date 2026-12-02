@@ -122,7 +122,24 @@ export namespace JixiaoApi {
     supervisorWeight: number;
   }
 
+  export interface EmploymentSnapshot {
+    asOf: string;
+    recommended: boolean;
+    positions: Array<{
+      assignmentId: number;
+      companyId: number;
+      companyName: string;
+      deptId: number;
+      deptName: string;
+      kind: 'PRIMARY' | 'SECONDARY';
+      postId: number;
+      postName: string;
+    }>;
+  }
+
   export interface TemplatePerson {
+    employment?: EmploymentSnapshot;
+    confirmationKey?: string;
     deptId?: number;
     id?: number;
     /** 各级上级，按层级排序；第 1 级同 superiorSupervisorUserId。 */
@@ -162,6 +179,7 @@ export namespace JixiaoApi {
   }
 
   export interface Template {
+    postIds?: number[];
     createTime?: DateTimeValue;
     dimensions?: TemplateDimension[];
     id?: number;
@@ -193,12 +211,16 @@ export namespace JixiaoApi {
   }
 
   export type TemplateSelectPageParams = PageParam & {
+    asOf?: string;
+    candidateUserId?: number;
     deptId?: number;
     keyword?: string;
     periodType?: string;
+    postId?: number;
   };
 
   export interface LaunchReq {
+    confirmedRoster?: Record<number, string>;
     userIds?: number[];
     idempotencyKey?: string;
     endDate?: string;
@@ -210,6 +232,7 @@ export namespace JixiaoApi {
   }
 
   export interface LaunchBatchItem {
+    confirmedRoster?: Record<number, string>;
     userIds?: number[];
     idempotencyKey?: string;
     name: string;
@@ -319,6 +342,7 @@ export namespace JixiaoApi {
   }
 
   export interface Instance {
+    employment?: EmploymentSnapshot;
     creatorUserId?: number;
     creatorUserName?: string;
     managerUserId?: number;
@@ -659,6 +683,13 @@ export function getEnabledTemplates() {
   );
 }
 
+export function getTemplateCandidates(keyword = '') {
+  return requestClient.get<Array<{ id: number; login: string; name: string }>>(
+    '/fdmperformance/template/candidate-options',
+    { params: { keyword } },
+  );
+}
+
 export function getTemplateSelectPage(
   params: JixiaoApi.TemplateSelectPageParams,
 ) {
@@ -697,10 +728,10 @@ export function validateTemplateProcess(id: number) {
   );
 }
 
-export function getLaunchPreview(templateId: number) {
+export function getLaunchPreview(templateId: number, periodKey?: string) {
   return requestClient.get<JixiaoApi.LaunchPreview>(
     '/fdmperformance/assessment/launch-preview',
-    { params: { templateId } },
+    { params: periodKey ? { templateId, periodKey } : { templateId } },
   );
 }
 

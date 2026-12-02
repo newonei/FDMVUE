@@ -19,6 +19,7 @@ import { filterDisabledOfficialBusinessMenus } from './disabled-official-busines
 import { enableDepartmentPageCache } from './fdm-department-cache';
 import { enableFactoryPageCache } from './fdm-factory-cache';
 import { enablePerformanceManagementCache } from './fdm-performance-cache';
+import { buildHrNavigation } from './hr-performance-menu';
 import { hideLegacyBatchQuotationMenu } from './legacy-batch-quotation-menu';
 
 const forbiddenComponent = () => import('#/views/_core/fallback/forbidden.vue');
@@ -74,7 +75,7 @@ async function generateAccess(options: GenerateMenuAndRoutesOptions) {
         (page) => !page.meta?.hideInMenu,
       );
       if (clientConfig && firstPage) clientConfig.redirect = firstPage.path;
-      return menuRoutes;
+      return buildHrNavigation(menuRoutes, accessStore.accessCodes, roles);
     },
     // 可以指定没有权限跳转403页面
     forbiddenComponent,

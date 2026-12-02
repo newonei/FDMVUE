@@ -651,6 +651,11 @@ export function documentActionUnavailableReason(
     record.status === 'CANCELLED'
   )
     return '回款登记已撤销，仅可查看历史记录';
+  if (
+    ['CONFIRM_RECEIPT', 'REFRESH_RECEIPT_FX'].includes(action) &&
+    record.approvalStage === 'DINGTALK'
+  )
+    return '回款审批中，请等待审批结果';
   if (action === 'CANCEL_REQUEST') {
     if (record.status === 'CANCELLED') return '采购申请已取消';
     if (contract.purchaseOrders?.some((order) => order.requestId === record.id))
@@ -940,7 +945,9 @@ export function documentActionDefinition(
     (receipt) => {
       if (['CANCEL_RECEIPT', 'CONFIRM_RECEIPT'].includes(action))
         return (
-          receiptKind(receipt) === 'PAYMENT' && receipt.status === 'PENDING'
+          receiptKind(receipt) === 'PAYMENT' &&
+          receipt.status === 'PENDING' &&
+          (action !== 'CONFIRM_RECEIPT' || receipt.approvalStage !== 'DINGTALK')
         );
       if (['BIND_ALLOCATION', 'REVERSE_RECEIPT'].includes(action))
         return (

@@ -19,7 +19,6 @@ import {
   rows,
 } from '../../../data';
 import { documentLabel } from '../../../document-label';
-import { contractReferenceText } from '../../../documents/migration-display';
 import { contractTarget, documentTarget } from '../../../documents/navigation';
 import RelatedLink from '../../../documents/RelatedLink.vue';
 import {
@@ -30,6 +29,7 @@ import {
   expenseStatus,
   hasPayableBalance,
 } from '../model';
+import { reimbursementGroupLabels } from '../reimbursements/groups';
 
 const props = defineProps<{
   busy?: boolean;
@@ -46,8 +46,17 @@ const emit = defineEmits<{
 }>();
 const expenseRows = computed(() => {
   const files = new Map(props.files.map((file) => [file.id, file]));
+  const contracts = new Map(
+    props.record.relatedContracts?.map((contract) => [
+      contract.contractId,
+      contract,
+    ]),
+  );
   return rows(props.record.expenses).map((expense) => ({
     expense,
+    contract: contracts.get(
+      String(expense.relatedContractId ?? expense.contractId ?? ''),
+    ),
     vouchers: expenseEvidenceRefs(expense).map((id) => ({
       id,
       file: files.get(id),
@@ -138,13 +147,27 @@ function factName(value: unknown) {
   <section class="reimbursement-detail">
     <header class="reimbursement-heading">
       <div>
-        <span class="eyebrow">费用报销</span>
+        <span class="eyebrow">
+          {{ reimbursementGroupLabels[record.reimbursementGroup ?? 'GENERAL'] }}
+        </span>
         <h2>{{ documentLabel(record, '费用报销') }}</h2>
       </div>
       <Space wrap>
         <Tag color="blue">{{ expenseStatus(record) }}</Tag><Tag>{{ paymentLabel }}</Tag>
       </Space>
     </header>
+    <div v-if="record.relatedContracts?.length" class="reimbursement-contracts">
+      <span class="muted">合同内部单号</span>
+      <Space wrap>
+        <RelatedLink
+          v-for="contract in record.relatedContracts"
+          :key="contract.contractId"
+          :target="contractTarget(contract.contractId, contract.salesChannel)"
+        >
+          {{ contract.internalOrderNo || '内部单号待补齐' }}
+        </RelatedLink>
+      </Space>
+    </div>
     <div class="reimbursement-metrics">
       <div>
         <span>报销金额</span><strong>{{ money(record.amount) }}</strong>
@@ -275,7 +298,7 @@ function factName(value: unknown) {
         <span class="muted">共 {{ expenseRows.length }} 项 · 凭证随明细查阅</span>
       </div>
       <article
-        v-for="({ expense, vouchers }, index) in expenseRows"
+        v-for="({ expense, contract, vouchers }, index) in expenseRows"
         :key="String(expense.id || index)"
         class="expense-line"
       >
@@ -288,18 +311,17 @@ function factName(value: unknown) {
             {{ expense.remark || '未填写用途说明' }}
           </p>
           <Space wrap>
-            <RelatedLink
-              v-if="expense.contractId"
-              :target="contractTarget(String(expense.contractId))"
-            >
-              {{
-                contractReferenceText(
-                  expense.contractCode,
-                  expense.contractName,
-                  expense.contractId,
-                )
-              }}
-            </RelatedLink>
+            <span v-if="contract" class="expense-line-contract">
+              合同内部单号
+              <RelatedLink
+                :target="
+                  contractTarget(contract.contractId, contract.salesChannel)
+                "
+              >
+                {{ contract.internalOrderNo || '内部单号待补齐' }}
+              </RelatedLink>
+            </span>
+            <span v-else-if="expense.contractId" class="muted">已关联合同</span>
             <RelatedLink
               v-if="expense.orderId"
               :target="
@@ -317,7 +339,10 @@ function factName(value: unknown) {
                 )
               }}
             </RelatedLink>
-            <span v-if="!expense.contractId && !expense.orderId" class="muted">不关联业务单据</span>
+            <span
+              v-if="!contract && !expense.contractId && !expense.orderId"
+              class="muted"
+              >不关联业务单据</span>
           </Space>
           <ul v-if="vouchers.length" class="expense-vouchers">
             <li v-for="{ id, file } in vouchers" :key="id">
@@ -379,6 +404,26 @@ function factName(value: unknown) {
 .reimbursement-metrics span {
   font-size: 12px;
   color: hsl(var(--muted-foreground));
+}
+
+.reimbursement-contracts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+  background: hsl(var(--accent) / 45%);
+  border-radius: 8px;
+}
+
+.expense-line-contract {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  color: hsl(var(--muted-foreground));
+  overflow-wrap: anywhere;
 }
 
 .reimbursement-metrics {

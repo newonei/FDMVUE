@@ -36,6 +36,19 @@ const contract = {
 } as unknown as Contract;
 
 describe('receipt cancellation', () => {
+  it('shows receipt approval in progress and prevents a second confirmation', () => {
+    const reviewing = { ...pending, approvalStage: 'DINGTALK' };
+    expect(receiptStatusLabel(reviewing.status, reviewing.approvalStage)).toBe(
+      '审批中',
+    );
+    expect(
+      documentActionUnavailableReason(contract, 'CONFIRM_RECEIPT', reviewing),
+    ).toBe('回款审批中，请等待审批结果');
+    expect(
+      documentActionUnavailableReason(contract, 'CONFIRM_RECEIPT', pending),
+    ).toBeUndefined();
+  });
+
   it('only offers cancellation for a pending original receipt with an allowed action', () => {
     expect(canCancelReceipt(pending, contract.allowedActions)).toBe(true);
     expect(canCancelReceipt(pending, [])).toBe(false);

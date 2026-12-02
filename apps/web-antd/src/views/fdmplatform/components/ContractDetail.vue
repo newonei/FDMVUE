@@ -1634,7 +1634,12 @@ async function download(file: { id: string; name: string }) {
                             ? 'green'
                             : 'orange'
                       "
-                      >{{ receiptStatusLabel(receipt.status) }}</Tag><AiReviewStatus
+                      >{{
+                        receiptStatusLabel(
+                          receipt.status,
+                          receipt.approvalStage,
+                        )
+                      }}</Tag><AiReviewStatus
                       :status="
                         statusFor(receiptAiReviewType(receipt), receipt.id)
                       "

@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import type { ReimbursementView } from './workspace';
 
-import type { ExpenseContext } from '#/api/fdmplatform/expense';
+import type {
+  ExpenseContext,
+  ReimbursementGroup,
+} from '#/api/fdmplatform/expense';
 import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-finance';
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
+import { InspectionPanel, Plus, RefreshCw } from '@vben/icons';
 import { formatDate } from '@vben/utils';
 
 import {
@@ -29,12 +33,17 @@ import { useInMergedView } from '../../../components/merged-view';
 import { errorText, expenseCategories } from '../../../data';
 import { documentLabel } from '../../../document-label';
 import BusinessDocumentDetail from '../../../documents/BusinessDocumentDetail.vue';
-import { withoutDetailQuery } from '../../../documents/navigation';
+import {
+  contractTarget,
+  withoutDetailQuery,
+} from '../../../documents/navigation';
+import RelatedLink from '../../../documents/RelatedLink.vue';
 import { useOwnedRoute } from '../../../documents/useOwnedRoute';
 import { useRouteOwner } from '../../../documents/useRouteOwner';
 import FinanceDocument from '../components/FinanceDocument.vue';
 import { expenseStatus } from '../model';
 import ExpenseSummaryPanel from './ExpenseSummaryPanel.vue';
+import { reimbursementGroupLabels } from './groups';
 import {
   expenseAction,
   expenseMoney,
@@ -45,12 +54,12 @@ import {
 
 const props = withDefaults(
   defineProps<{
-    /** 页头所属部门，四个部门菜单共用这个列表。 */
     department?: string;
+    initialGroup?: ReimbursementGroup;
     /** 外贸、内销只办报销本身；付款与成本归集归采购、财务。 */
     payable?: boolean;
   }>(),
-  { department: '财务管理', payable: true },
+  { department: '财务管理', initialGroup: undefined, payable: true },
 );
 const inMergedView = useInMergedView();
 const route = useOwnedRoute();
@@ -89,6 +98,42 @@ const contractId = computed(() =>
 const orderId = computed(() =>
   typeof route.query.orderId === 'string' ? route.query.orderId : undefined,
 );
+const visibleGroups = computed(
+  () => new Set(me.value?.visibleReimbursementGroups),
+);
+const groupOptions = computed(() => [
+  { key: 'ALL' as const, label: '全部分类' },
+  ...(Object.keys(reimbursementGroupLabels) as ReimbursementGroup[])
+    .filter((key) => visibleGroups.value.has(key))
+    .map((key) => ({
+      key,
+      label:
+        key === 'CONTRACT'
+          ? `${reimbursementGroupLabels[key]}（外贸、内销、采购共用）`
+          : reimbursementGroupLabels[key],
+    })),
+]);
+const selectedGroup = ref<'ALL' | ReimbursementGroup>();
+const group = computed(() => {
+  const selected = selectedGroup.value;
+  if (selected === 'ALL' || (selected && visibleGroups.value.has(selected)))
+    return selected;
+  if (contractId.value || orderId.value) return 'ALL';
+  if (props.initialGroup && visibleGroups.value.has(props.initialGroup))
+    return props.initialGroup;
+  const own = me.value?.reimbursementGroup;
+  return own && !me.value?.canAudit && visibleGroups.value.has(own)
+    ? own
+    : 'ALL';
+});
+const groupFilter = computed(() =>
+  group.value === 'ALL' ? undefined : group.value,
+);
+const canCreate = computed(
+  () =>
+    group.value === 'ALL' ||
+    group.value === (me.value?.reimbursementGroup ?? 'GENERAL'),
+);
 const standaloneId = computed(() =>
   typeof route.query.standaloneId === 'string'
     ? route.query.standaloneId
@@ -99,7 +144,11 @@ let lastQuery = '';
 let disposed = false;
 let openedFromRoute = false;
 function applicant(record: ProcurementFinanceRecord) {
-  return String(record.applicantName ?? `用户 #${record.createdBy}`);
+  return (
+    record.applicantName ||
+    record.createdByName ||
+    (record.createdBy ? `用户 #${record.createdBy}` : '未记录申请人')
+  );
 }
 function dateText(value: unknown) {
   return typeof value === 'number' || typeof value === 'string'
@@ -112,6 +161,7 @@ async function load() {
     ...reimbursementQuery(view.value),
     category: category.value,
     from: dateRange.value?.[0],
+    group: groupFilter.value,
     to: dateRange.value?.[1],
     contractId: contractId.value,
     orderId: orderId.value,
@@ -203,10 +253,14 @@ let listContext: string | undefined;
 let listNeedsResume = false;
 let locatedQuery: string | undefined;
 watch(
-  () => [active.value, contractId.value, orderId.value],
+  () => [active.value, contractId.value, orderId.value, group.value],
   () => {
     if (!active.value) return;
-    const context = JSON.stringify([contractId.value, orderId.value]);
+    const context = JSON.stringify([
+      contractId.value,
+      orderId.value,
+      group.value,
+    ]);
     if (context === listContext) {
       if (listNeedsResume) {
         listNeedsResume = false;
@@ -276,18 +330,26 @@ onBeforeUnmount(() => {
   <Page>
     <section class="expense-workspace">
       <header class="expense-heading">
-        <div>
-          <template v-if="!inMergedView">
-            <span class="expense-eyebrow">{{ props.department }} / 费用报销</span>
+        <div v-if="!inMergedView" class="expense-heading-main">
+          <span class="expense-heading-icon" aria-hidden="true">
+            <InspectionPanel />
+          </span>
+          <div>
             <h1>费用报销</h1>
-          </template>
-          <p>
-            {{
-              '填写费用和凭证后提交，部门负责人同意、财务审核后付款。费用可以关联合同或采购单，也可以不关联。'
-            }}
-          </p>
+            <span v-if="props.department" class="expense-department">
+              {{ props.department }}
+            </span>
+          </div>
         </div>
-        <Button type="primary" size="large" @click="create">新建报销</Button>
+        <Button
+          v-if="canCreate"
+          class="expense-create"
+          type="primary"
+          @click="create"
+        >
+          <template #icon><Plus aria-hidden="true" /></template>
+          新建报销
+        </Button>
       </header>
       <Alert v-if="pageError" type="error" :message="pageError" show-icon />
       <Alert
@@ -301,6 +363,19 @@ onBeforeUnmount(() => {
         </template>
       </Alert>
       <section class="expense-records">
+        <nav class="expense-views" aria-label="报销分类">
+          <button
+            v-for="option in groupOptions"
+            :key="option.key"
+            type="button"
+            :aria-pressed="group === option.key"
+            :class="{ active: group === option.key }"
+            :title="option.key === 'ALL' ? '查看你有权限的各类报销' : undefined"
+            @click="selectedGroup = option.key"
+          >
+            {{ option.label }}
+          </button>
+        </nav>
         <nav class="expense-views" aria-label="报销状态">
           <button
             v-for="item in reimbursementViews"
@@ -322,8 +397,17 @@ onBeforeUnmount(() => {
             费用汇总
           </button>
         </nav>
-        <ExpenseSummaryPanel v-if="showSummary" />
-        <div v-show="!showSummary" class="expense-toolbar">
+        <ExpenseSummaryPanel
+          v-if="showSummary"
+          :key="group"
+          :group="groupFilter"
+        />
+        <div
+          v-show="!showSummary"
+          class="expense-toolbar"
+          role="search"
+          aria-label="筛选费用报销"
+        >
           <Input.Search
             v-model:value="keyword"
             allow-clear
@@ -336,6 +420,7 @@ onBeforeUnmount(() => {
             allow-clear
             class="expense-filter"
             placeholder="费用类别"
+            aria-label="费用类别"
             :options="expenseCategories"
             @change="searchRecords"
           />
@@ -345,14 +430,21 @@ onBeforeUnmount(() => {
             allow-clear
             @change="searchRecords"
           />
-          <span class="expense-count">{{
-            result
-              ? `共 ${result.total} 笔报销`
-              : loading
-                ? '正在查询…'
-                : '数量待查询'
-          }}</span>
-          <Button :loading="loading" @click="load">刷新</Button>
+          <div class="expense-toolbar-meta">
+            <span class="expense-count" aria-live="polite">
+              {{
+                loading
+                  ? '正在查询…'
+                  : result
+                    ? `共 ${result.total} 笔报销`
+                    : ''
+              }}
+            </span>
+            <Button :loading="loading" @click="load">
+              <template #icon><RefreshCw aria-hidden="true" /></template>
+              刷新
+            </Button>
+          </div>
         </div>
         <Table
           v-show="!showSummary"
@@ -360,7 +452,7 @@ onBeforeUnmount(() => {
           :loading="loading"
           row-key="id"
           size="middle"
-          :scroll="{ x: 1300 }"
+          :scroll="{ x: 1135 }"
           :pagination="{
             current: page,
             pageSize,
@@ -369,13 +461,13 @@ onBeforeUnmount(() => {
             pageSizeOptions: ['15', '30', '50'],
           }"
           :columns="[
-            { title: '报销主题', key: 'subject', width: 270 },
-            { title: '申请人 / 日期', key: 'applicant', width: 150 },
-            { title: '部门 / 费用归属', key: 'company', width: 190 },
-            { title: '报销金额', key: 'amount', width: 150, align: 'right' },
-            { title: '单据状态', key: 'status', width: 105 },
-            { title: '付款进度', key: 'payment', width: 165 },
-            { title: 'AI 审核', key: 'aiReview', width: 170 },
+            { title: '报销单', key: 'subject', width: 210 },
+            { title: '合同内部单号', key: 'contracts', width: 155 },
+            { title: '申请人 / 日期', key: 'applicant', width: 115 },
+            { title: '部门 / 费用归属', key: 'company', width: 135 },
+            { title: '报销金额', key: 'amount', width: 130, align: 'right' },
+            { title: '审批与付款', key: 'status', width: 145 },
+            { title: 'AI 审核', key: 'aiReview', width: 145 },
             { title: '办理', key: 'action', width: 100, fixed: 'right' },
           ]"
           @change="
@@ -395,6 +487,38 @@ onBeforeUnmount(() => {
               >
                 {{ documentLabel(row, '查看报销单') }}
               </button>
+              <small v-if="row.code" class="expense-code">{{ row.code }}</small>
+              <small v-if="group === 'ALL'">
+                {{
+                  reimbursementGroupLabels[
+                    (row as ProcurementFinanceRecord).reimbursementGroup ??
+                      'GENERAL'
+                  ]
+                }}
+              </small>
+            </template>
+            <template v-else-if="column.key === 'contracts'">
+              <ul v-if="row.relatedContracts?.length" class="expense-contracts">
+                <li
+                  v-for="contract in row.relatedContracts"
+                  :key="contract.contractId"
+                >
+                  <RelatedLink
+                    :target="
+                      contractTarget(contract.contractId, contract.salesChannel)
+                    "
+                  >
+                    {{ contract.internalOrderNo || '内部单号待补齐' }}
+                  </RelatedLink>
+                </li>
+              </ul>
+              <span
+                v-else
+                class="expense-unlinked"
+                aria-label="无可显示的关联合同"
+              >
+                —
+              </span>
             </template>
             <template v-else-if="column.key === 'applicant'">
               <span>{{ applicant(row as ProcurementFinanceRecord) }}</span><small>{{ dateText(row.createdAt) }}</small>
@@ -408,40 +532,40 @@ onBeforeUnmount(() => {
               v-else-if="column.key === 'amount'"
               class="expense-amount"
               >{{ expenseMoney(row.amount, row.currency) }}</strong>
-            <Tag
-              v-else-if="column.key === 'status'"
-              :color="
-                row.status === 'APPROVED'
-                  ? 'green'
-                  : row.status === 'SUBMITTED'
-                    ? 'blue'
-                    : row.status === 'REJECTED'
-                      ? 'orange'
-                      : undefined
-              "
-            >
-              {{ expenseStatus(row) }}
-            </Tag>
-            <template v-else-if="column.key === 'payment'">
+            <div v-else-if="column.key === 'status'" class="expense-status">
+              <Tag
+                :color="
+                  row.status === 'APPROVED'
+                    ? 'green'
+                    : row.status === 'SUBMITTED'
+                      ? 'blue'
+                      : row.status === 'REJECTED'
+                        ? 'orange'
+                        : undefined
+                "
+              >
+                {{ expenseStatus(row) }}
+              </Tag>
               <Tag
                 :color="expensePayment(row as ProcurementFinanceRecord).color"
               >
-                {{
-                  expensePayment(row as ProcurementFinanceRecord).label
-                }}
-</Tag><small
+                {{ expensePayment(row as ProcurementFinanceRecord).label }}
+              </Tag>
+              <small
                 v-if="
                   expensePayment(row as ProcurementFinanceRecord).unpaid !==
                   undefined
                 "
-                >未付
+              >
+                未付
                 {{
                   expenseMoney(
                     expensePayment(row as ProcurementFinanceRecord).unpaid,
                     row.currency,
                   )
-                }}</small>
-            </template>
+                }}
+              </small>
+            </div>
             <AiReviewStatus
               v-else-if="column.key === 'aiReview'"
               :status="statusFor('REIMBURSEMENT', row.standaloneId ?? row.id)"
@@ -498,26 +622,49 @@ onBeforeUnmount(() => {
 
 .expense-heading {
   display: flex;
-  gap: 20px;
+  gap: 12px;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 0 12px;
+  min-width: 0;
+  padding: 8px 0 4px;
 }
 
-.expense-eyebrow {
+.expense-heading-main {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.expense-heading-icon {
+  display: grid;
+  flex: 0 0 44px;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 10%);
+  border-radius: 12px;
+}
+
+.expense-heading h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.expense-department {
   font-size: 12px;
   color: hsl(var(--muted-foreground));
 }
 
-.expense-heading h1 {
-  margin: 8px 0;
-  font-size: 26px;
-  font-weight: 650;
+.expense-create {
+  margin-inline-start: auto;
 }
 
-.expense-heading p {
-  margin: 0;
-  color: hsl(var(--muted-foreground));
+.expense-workspace :deep(.ant-btn-icon svg) {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
 }
 
 .expense-records {
@@ -529,39 +676,51 @@ onBeforeUnmount(() => {
 
 .expense-views {
   display: flex;
-  gap: 24px;
-  padding: 0 24px;
+  gap: 6px;
+  padding: 12px 16px;
   overflow-x: auto;
   border-bottom: 1px solid hsl(var(--border));
 }
 
 .expense-views button {
   flex-shrink: 0;
-  padding: 18px 0 15px;
+  padding: 6px 10px;
   color: hsl(var(--muted-foreground));
   cursor: pointer;
-  border-bottom: 3px solid transparent;
+  border-radius: 6px;
+}
+
+.expense-views button:hover {
+  background: hsl(var(--accent));
 }
 
 .expense-views button.active {
   font-weight: 600;
   color: hsl(var(--primary));
-  border-bottom-color: hsl(var(--primary));
+  background: hsl(var(--primary) / 10%);
 }
 
 .expense-toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
-  padding: 18px 24px;
+  padding: 14px 16px;
 }
 
 .expense-toolbar :deep(.ant-input-search) {
   max-width: 370px;
 }
 
-.expense-count {
-  margin-left: auto;
+.expense-toolbar-meta {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.expense-count,
+.expense-unlinked {
   font-size: 12px;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
@@ -577,6 +736,24 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.expense-subject:hover {
+  text-decoration: underline;
+}
+
+.expense-contracts {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+
+.expense-code {
+  overflow-wrap: anywhere;
+}
+
 .expense-records small {
   display: block;
   margin-top: 5px;
@@ -587,6 +764,17 @@ onBeforeUnmount(() => {
 .expense-amount {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.expense-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.expense-status small {
+  margin-top: 0;
 }
 
 .expense-records :deep(.ant-pagination) {
@@ -603,28 +791,14 @@ onBeforeUnmount(() => {
     font-size: 22px;
   }
 
-  .expense-heading p {
-    max-width: 220px;
-    font-size: 12px;
-  }
-
-  .expense-views {
-    gap: 20px;
-    padding: 0 16px;
-  }
-
-  .expense-toolbar {
-    flex-wrap: wrap;
-    padding: 16px;
-  }
-
   .expense-toolbar :deep(.ant-input-search) {
     max-width: none;
   }
 
-  .expense-count {
-    margin-right: auto;
-    margin-left: 0;
+  .expense-toolbar-meta {
+    justify-content: space-between;
+    width: 100%;
+    margin-inline-start: 0;
   }
 }
 </style>

@@ -51,6 +51,7 @@ import {
   filterSkills,
   formatBytes,
   isSharedSkill,
+  MAX_SKILL_DEPARTMENTS,
   ownsSkill,
   skillVisibility,
   uploadError,
@@ -168,7 +169,7 @@ function changePublished(entry: CommunitySkill) {
   const publishing = !entry.published;
   const scope = skillVisibility(entry).scope;
   const publicationNotice = {
-    DEPARTMENTS: '发布后，本部门成员可以在技能广场查看和下载此技能包。',
+    DEPARTMENTS: '发布后，所选部门的成员可以在技能广场查看和下载此技能包。',
     PRIVATE: '当前范围为「仅自己」，发布后仍只有你可以查看和下载。',
   };
   Modal.confirm({
@@ -219,21 +220,18 @@ function remove(entry: CommunitySkill) {
   });
 }
 
-const department = ref<SkillDepartment>();
+const departments = ref<SkillDepartment[]>([]);
 const departmentsLoading = ref(false);
 const departmentsError = ref('');
-const departmentRequired = '请确认当前账号的所属部门，或选择「仅自己」。';
 
 async function loadDepartments() {
   if (departmentsLoading.value) return;
   departmentsLoading.value = true;
-  department.value = undefined;
   departmentsError.value = '';
   try {
-    const available = await getCommunityDepartments();
-    if (available.length === 1) department.value = available[0];
+    departments.value = await getCommunityDepartments();
   } catch (error) {
-    departmentsError.value = errorText(error, '所属部门加载失败，请重试');
+    departmentsError.value = errorText(error, '部门列表加载失败，请重试');
   } finally {
     departmentsLoading.value = false;
   }
@@ -241,13 +239,30 @@ async function loadDepartments() {
 
 function visibilityPayload(
   scope: SkillVisibilityScope,
-): SkillVisibility | undefined {
-  if (scope === 'PRIVATE') return { scope, departmentIds: [] };
-  if (department.value) return { scope, departmentIds: [department.value.id] };
+  departmentIds: string[],
+): SkillVisibility {
+  return {
+    scope,
+    departmentIds: scope === 'PRIVATE' ? [] : [...departmentIds],
+  };
+}
+
+function departmentSelectionError({ scope, departmentIds }: SkillVisibility) {
+  if (scope === 'PRIVATE') return '';
+  if (departmentsLoading.value) return '请等待部门列表加载完成';
+  if (departmentsError.value) return departmentsError.value;
+  if (departmentIds.length === 0) return '请至少选择一个可见部门';
+  if (departmentIds.length > MAX_SKILL_DEPARTMENTS)
+    return `最多可选择 ${MAX_SKILL_DEPARTMENTS} 个可见部门`;
+  const availableIds = new Set(departments.value.map(({ id }) => id));
+  return departmentIds.every((id) => availableIds.has(id))
+    ? ''
+    : '请移除不可用的部门后再保存';
 }
 
 const visibilityTarget = ref<CommunitySkill>();
 const editingScope = ref<SkillVisibilityScope>('PRIVATE');
+const editingDepartmentIds = ref<string[]>([]);
 const visibilityError = ref('');
 const visibilityOpen = computed({
   get: () => visibilityTarget.value !== undefined,
@@ -258,7 +273,9 @@ const visibilityOpen = computed({
 
 function openVisibility(entry: CommunitySkill) {
   if (!manageable(entry) || busy.value) return;
-  editingScope.value = skillVisibility(entry).scope;
+  const { scope, departmentIds } = skillVisibility(entry);
+  editingScope.value = scope;
+  editingDepartmentIds.value = [...departmentIds];
   visibilityError.value = '';
   visibilityTarget.value = entry;
 }
@@ -266,9 +283,12 @@ function openVisibility(entry: CommunitySkill) {
 async function saveVisibility() {
   const target = visibilityTarget.value;
   if (!target || !manageable(target) || busy.value) return;
-  const visibility = visibilityPayload(editingScope.value);
-  visibilityError.value = visibility ? '' : departmentRequired;
-  if (!visibility) return;
+  const visibility = visibilityPayload(
+    editingScope.value,
+    editingDepartmentIds.value,
+  );
+  visibilityError.value = departmentSelectionError(visibility);
+  if (visibilityError.value) return;
 
   operationId.value = target.id;
   operationError.value = '';
@@ -306,6 +326,7 @@ const form = reactive({
   license: '未声明',
 });
 const uploadScope = ref<SkillVisibilityScope>('PRIVATE');
+const uploadDepartmentIds = ref<string[]>([]);
 watch(
   () =>
     (uploadOpen.value && uploadScope.value === 'DEPARTMENTS') ||
@@ -325,6 +346,7 @@ function openUpload() {
     license: '未声明',
   });
   uploadScope.value = 'PRIVATE';
+  uploadDepartmentIds.value = [];
   uploadFailure.value = '';
   uploadOpen.value = true;
 }
@@ -334,11 +356,14 @@ function chooseFile(event: Event) {
 }
 async function upload() {
   if (uploading.value) return;
-  const visibility = visibilityPayload(uploadScope.value);
+  const visibility = visibilityPayload(
+    uploadScope.value,
+    uploadDepartmentIds.value,
+  );
   uploadFailure.value =
     uploadError(selectedFile.value, form.version) ||
-    (visibility ? '' : departmentRequired);
-  if (uploadFailure.value || !selectedFile.value || !visibility) return;
+    departmentSelectionError(visibility);
+  if (uploadFailure.value || !selectedFile.value) return;
   uploading.value = true;
   try {
     const entry = await uploadCommunitySkill({
@@ -374,13 +399,13 @@ onMounted(loadCatalog);
 </script>
 
 <template>
-  <Page title="技能广场" description="查找和下载本部门分享的技能包。">
+  <Page title="技能广场" description="查找和下载共享给所在部门的技能包。">
     <div class="space-y-4">
       <Alert
         type="info"
         show-icon
         message="这里共享包含 SKILL.md 的技能 ZIP 包；npm / Git 插件请在「插件市场」维护。"
-        description="上传后先保存为草稿。可见范围可设为仅自己或本部门。"
+        description="上传后先保存为草稿。可见范围可设为仅自己或指定部门。"
       />
       <Alert
         v-if="loadError"
@@ -607,7 +632,8 @@ onMounted(loadCatalog);
         </FormItem>
         <VisibilityFields
           v-model="uploadScope"
-          :department="department"
+          v-model:department-ids="uploadDepartmentIds"
+          :departments="departments"
           :loading="departmentsLoading"
           :error="departmentsError"
           :disabled="uploading"
@@ -645,7 +671,8 @@ onMounted(loadCatalog);
       <Form layout="vertical">
         <VisibilityFields
           v-model="editingScope"
-          :department="department"
+          v-model:department-ids="editingDepartmentIds"
+          :departments="departments"
           :loading="departmentsLoading"
           :error="departmentsError"
           :disabled="busy"

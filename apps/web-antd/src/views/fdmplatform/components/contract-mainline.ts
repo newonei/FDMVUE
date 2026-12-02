@@ -405,11 +405,19 @@ export function contractNextStep(
       title: '合同已结束',
       description: '可在下方各部门页签查看历史单据。',
     };
-  if (contract.approvalStage === 'DINGTALK')
-    return {
+  if (contract.approvalStage === 'DINGTALK') {
+    const receipt = quick(contract, 'receipts', 'CREATE_RECEIPT', {
       title: '等待合同审批',
-      description: '审批通过后可继续办理采购、交付和收付款。',
-    };
+      description: '审批期间可以登记客户到账的款项。',
+      button: '登记回款',
+    });
+    return receipt.action
+      ? receipt
+      : {
+          title: '等待合同审批',
+          description: '合同审批通过后生效。',
+        };
+  }
   if (contract.blockReasons?.length)
     return allowed('COMPLETE_IMPORTED_CONTRACT')
       ? {
@@ -443,7 +451,7 @@ export function contractNextStep(
     return allowed('CONFIRM_CONTRACT')
       ? {
           title: '确认合同并生效',
-          description: '生效后即可提交采购申请、登记回款和安排发货。',
+          description: '生效后即可提交采购申请和安排发货。',
           department: '外贸部门',
           button: '合同生效',
           action: { type: 'activate' },

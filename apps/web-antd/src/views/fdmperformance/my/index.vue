@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import ReviewEvidence from '#/views/fdmhrm/growth/ReviewEvidence.vue';
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type { JixiaoApi } from '#/api/fdmperformance';
@@ -44,6 +45,7 @@ import {
 } from '../shared/constants';
 import { formatPerformanceDateTime } from '../shared/format';
 import PerformanceShell from '../shared/PerformanceShell.vue';
+import ReviewActionLink from '../shared/ReviewActionLink.vue';
 import {
   actionLabel,
   canAcknowledgeAdjustment,
@@ -374,6 +376,7 @@ onMounted(load);
         :tab="`改进与复盘${employeeReviews.length + supervisorReviews.length ? `（${employeeReviews.length + supervisorReviews.length}）` : ''}`"
       />
     </Tabs>
+    <ReviewActionLink v-if="activeTab === 'reviews'" />
     <Empty
       v-if="
         activeTab === 'reviews' &&
@@ -548,6 +551,7 @@ onMounted(load);
         </Descriptions.Item>
       </Descriptions>
 
+      <ReviewEvidence v-if="reviewOpen && activeReview?.id" :review-id="activeReview.id" />
       <Form layout="vertical">
         <Form.Item label="一、面谈中员工对本月工作完成情况的评价" required>
           <Textarea

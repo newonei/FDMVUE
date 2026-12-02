@@ -103,8 +103,8 @@ export function useGridFormSchema(): VbenFormSchema[] {
 }
 
 /** 列表的字段 */
-export function useGridColumns(): VxeTableGridOptions['columns'] {
-  return [
+export function useGridColumns(hrDirectory = false, narrow = false): VxeTableGridOptions['columns'] {
+  const columns: NonNullable<VxeTableGridOptions['columns']> = [
     { type: 'checkbox', width: 40 },
     {
       field: 'id',
@@ -120,6 +120,16 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
       field: 'code',
       title: '岗位编码',
       minWidth: 200,
+    },
+    {
+      title: '主岗人数',
+      width: 100,
+      slots: { default: 'primaryCount' },
+    },
+    {
+      title: '兼岗人数',
+      width: 100,
+      slots: { default: 'secondaryCount' },
     },
     {
       field: 'sort',
@@ -148,9 +158,21 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     },
     {
       title: '操作',
-      width: 130,
+      width: 300,
       fixed: 'right',
       slots: { default: 'actions' },
     },
   ];
+  if (hrDirectory) {
+    // Keep the job and staffing fields together before the administrative metadata.
+    const priority = ['checkbox', 'name', 'code', 'status', 'primaryCount', 'secondaryCount', 'sort', 'remark', 'id', 'createTime', 'actions'];
+    const columnKey = (col: (typeof columns)[number]) => String(col.field ?? col.slots?.default ?? col.type);
+    return columns.map(col => {
+      if (narrow && col.slots?.default === 'actions') return { ...col, fixed: undefined, width: 255 };
+      if (['id', 'code'].includes(String(col.field))) return { ...col, minWidth: 110 };
+      if (col.field === 'name') return { ...col, minWidth: 150 };
+      return col;
+    }).sort((a,b) => priority.indexOf(columnKey(a)) - priority.indexOf(columnKey(b)));
+  }
+  return columns;
 }

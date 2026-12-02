@@ -5,5 +5,9 @@ import ReimbursementWorkspace from '../../finance/procurement/reimbursements/Rei
 defineOptions({ name: 'FdmPlatformDomesticReimbursements' });
 </script>
 <template>
-  <ReimbursementWorkspace department="内销部门" :payable="false" />
+  <ReimbursementWorkspace
+    department="内销部门"
+    initial-group="CONTRACT"
+    :payable="false"
+  />
 </template>

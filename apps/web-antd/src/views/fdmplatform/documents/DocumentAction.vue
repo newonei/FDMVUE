@@ -472,7 +472,18 @@ async function execute(input: Record<string, unknown>, key: string) {
     );
     if (run !== sequence || !props.open) return;
     emit('updated', latest);
-    message.success(`${definition.value.title}成功`);
+    const pendingReceiptApproval =
+      action === 'CONFIRM_RECEIPT' &&
+      latest.finance?.receipts?.some(
+        (receipt) =>
+          receipt.id === payload.receiptId &&
+          receipt.approvalStage === 'DINGTALK',
+      );
+    message.success(
+      pendingReceiptApproval
+        ? '已提交回款审批'
+        : `${definition.value.title}成功`,
+    );
     finishClose();
   } catch (error) {
     if (run === sequence) pageError.value = errorText(error);

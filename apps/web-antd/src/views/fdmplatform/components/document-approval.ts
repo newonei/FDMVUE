@@ -4,6 +4,8 @@ import type {
   DocumentApprovalView,
 } from '#/api/fdmplatform/document-approval';
 
+import { formatApprovalTime } from '#/utils/approval-time';
+
 export const USER_STATE_LABELS: Record<ApprovalNodeUser['state'], string> = {
   AGREE: '已同意',
   CANCELED: '无需审批',
@@ -76,10 +78,7 @@ export function waitedText(from: number | undefined, now: number) {
 }
 
 export function timeText(value?: number) {
-  if (!value) return '';
-  const date = new Date(value);
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return value ? formatApprovalTime(value).slice(0, 16) : '';
 }
 
 /** 钉钉审批记录类型，未知类型原样显示。 */

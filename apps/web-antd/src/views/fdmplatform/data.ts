@@ -249,7 +249,11 @@ export function label(value: unknown) {
   return statusLabels[String(value)] ?? String(value);
 }
 /** 回款的取消表示撤销误登记，与合同取消分开表述。 */
-export function receiptStatusLabel(value: unknown): string {
+export function receiptStatusLabel(
+  value: unknown,
+  approvalStage?: unknown,
+): string {
+  if (value === 'PENDING' && approvalStage === 'DINGTALK') return '审批中';
   return value === 'CANCELLED' ? '已撤销' : label(value);
 }
 export function rows(value: unknown): BusinessRecord[] {
@@ -908,7 +912,7 @@ export function financeActions(
       action: 'CONFIRM_RECEIPT',
       title: '财务确认到账',
       description:
-        '核对真实到账金额、币种、日期与实际账户。已确认的回款可办理退款或冲销。',
+        '核对真实到账金额、币种、日期与实际账户。命中回款审批规则时，审批通过后确认到账。',
       receiptCash,
       fields: [
         selectField('receiptId', '待确认回款', receiptOptions),

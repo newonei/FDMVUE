@@ -2,6 +2,7 @@
 import type {
   ExpenseSummary,
   ExpenseSummaryRow,
+  ReimbursementGroup,
 } from '#/api/fdmplatform/expense';
 
 import { computed, onMounted, ref } from 'vue';
@@ -11,6 +12,8 @@ import { Alert, DatePicker, Empty, Spin } from 'ant-design-vue';
 import { getExpenseSummary } from '#/api/fdmplatform/expense';
 
 import { errorText, expenseCategoryLabel, money } from '../../../data';
+
+const props = defineProps<{ group?: ReimbursementGroup }>();
 
 /** 已通过审核的报销汇总。按费用发生日期算，外币不折算，按币种分开显示。 */
 const range = ref<[string, string] | undefined>();
@@ -26,6 +29,7 @@ async function load() {
   try {
     const value = await getExpenseSummary({
       from: range.value?.[0],
+      group: props.group,
       to: range.value?.[1],
     });
     if (run === sequence) summary.value = value;

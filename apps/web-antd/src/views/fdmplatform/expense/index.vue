@@ -5,5 +5,5 @@ defineOptions({ name: 'FdmPlatformExpense' });
 </script>
 
 <template>
-  <ReimbursementWorkspace department="全公司" />
+  <ReimbursementWorkspace department="" />
 </template>

@@ -3,6 +3,7 @@ import { requestClient } from '#/api/request';
 const base = '/fdmplatform/v1/document-approvals';
 
 export type ApprovalDocType =
+  | 'CUSTOMER_RECEIPT'
   | 'PAYMENT'
   | 'PURCHASE_ORDER'
   | 'REIMBURSEMENT'
@@ -70,8 +71,42 @@ export interface DocumentApprovalTarget {
   id: string;
 }
 
+export interface ReceiptApprovalDocument {
+  accountRef?: string;
+  actualAccountName?: string;
+  amount: number | string;
+  contractCode?: string;
+  contractName?: string;
+  currency: string;
+  customerName?: string;
+  docNo?: string;
+  id: string;
+  paymentMethod?: string;
+  receivedAt?: number | string;
+  rmbAmount?: number | string;
+  status: string;
+}
+
 function instancePath(approvalId: string) {
   return `${base}/instances/${encodeURIComponent(approvalId)}`;
+}
+
+export function getReceiptApprovalDocument(approvalId: string) {
+  return requestClient.get<ReceiptApprovalDocument>(
+    `${instancePath(approvalId)}/receipt`,
+  );
+}
+
+export function getReceiptApprovalFiles(approvalId: string) {
+  return requestClient.get<{ items: { id: string; name: string }[] }>(
+    `${instancePath(approvalId)}/receipt/files`,
+  );
+}
+
+export function downloadReceiptApprovalFile(approvalId: string, id: string) {
+  return requestClient.download<Blob>(
+    `${instancePath(approvalId)}/receipt/files/${encodeURIComponent(id)}/download`,
+  );
 }
 
 /** 指定审批轮次时查该实例，否则查询单据最近一次审批。 */

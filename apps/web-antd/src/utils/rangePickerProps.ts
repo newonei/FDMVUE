@@ -3,7 +3,7 @@ import dayjs from 'dayjs';
 import { $t } from '#/locales';
 
 /** 时间段选择器拓展 */
-export function getRangePickerDefaultProps() {
+export function getRangePickerDefaultProps(today = dayjs()) {
   return {
     // 设置日期格式，为数组时支持多格式匹配，展示以第一个为准。配置参考 dayjs，支持自定义格式
     format: 'YYYY-MM-DD HH:mm:ss',
@@ -18,43 +18,34 @@ export function getRangePickerDefaultProps() {
     presets: [
       {
         label: $t('utils.rangePicker.today'),
-        value: [dayjs().startOf('day'), dayjs().endOf('day')],
+        value: [today.startOf('day'), today.endOf('day')],
       },
       {
         label: $t('utils.rangePicker.last7Days'),
-        value: [
-          dayjs().subtract(7, 'day').startOf('day'),
-          dayjs().endOf('day'),
-        ],
+        value: [today.subtract(7, 'day').startOf('day'), today.endOf('day')],
       },
       {
         label: $t('utils.rangePicker.last30Days'),
-        value: [
-          dayjs().subtract(30, 'day').startOf('day'),
-          dayjs().endOf('day'),
-        ],
+        value: [today.subtract(30, 'day').startOf('day'), today.endOf('day')],
       },
       {
         label: $t('utils.rangePicker.yesterday'),
         value: [
-          dayjs().subtract(1, 'day').startOf('day'),
-          dayjs().subtract(1, 'day').endOf('day'),
+          today.subtract(1, 'day').startOf('day'),
+          today.subtract(1, 'day').endOf('day'),
         ],
       },
       {
         label: $t('utils.rangePicker.thisWeek'),
-        value: [dayjs().startOf('week'), dayjs().endOf('day')],
+        value: [today.startOf('week'), today.endOf('day')],
       },
       {
         label: $t('utils.rangePicker.thisMonth'),
-        value: [dayjs().startOf('month'), dayjs().endOf('day')],
+        value: [today.startOf('month'), today.endOf('day')],
       },
       {
         label: $t('utils.rangePicker.lastWeek'),
-        value: [
-          dayjs().subtract(1, 'week').startOf('day'),
-          dayjs().endOf('day'),
-        ],
+        value: [today.subtract(1, 'week').startOf('day'), today.endOf('day')],
       },
     ],
     showTime: {

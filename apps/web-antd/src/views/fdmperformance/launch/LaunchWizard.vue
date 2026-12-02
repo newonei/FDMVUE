@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { TableColumnsType } from 'ant-design-vue';
 import type { JixiaoApi } from '#/api/fdmperformance';
+import { employmentText } from '../shared/employment';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -82,6 +83,7 @@ const reviewerSignature = computed(() =>
         .map((person) => [
           person.userId,
           person.supervisorUserId,
+          person.confirmationKey,
           personManagerUserIds(person),
         ])
         .sort((a, b) => Number(a[0]) - Number(b[0])),
@@ -108,6 +110,7 @@ const personColumns: TableColumnsType = [
     title: '上级评分人（按层级依次评分）',
     width: 220,
   },
+  { dataIndex: 'employment', title: '期末任职与推荐', width: 260 },
   { dataIndex: 'validation', title: '关系核验', width: 180 },
 ];
 function managerNamesText(person: JixiaoApi.TemplatePerson) {
@@ -140,6 +143,15 @@ const allLaunchableSelected = computed(() =>
     launchableUserIds(item).every((id) => item.selectedUserIds.includes(id)),
   ),
 );
+function addRecommended(item: LaunchItem) {
+  const matched = personsOf(item).filter(person => person.employment?.recommended && !personIssue(person));
+  item.selectedUserIds = [...new Set([...item.selectedUserIds, ...matched.map(person => person.userId!)])];
+}
+function rosterConfirmation(item: LaunchItem) {
+  const selected = selectedPersonsOf(item);
+  if (!selected.length || !selected.every(person => person.confirmationKey)) return {};
+  return { confirmedRoster: Object.fromEntries(selected.map(person => [person.userId!, person.confirmationKey!])) };
+}
 function selectAllLaunchable() {
   for (const item of items.value) item.selectedUserIds = launchableUserIds(item);
 }
@@ -204,7 +216,7 @@ async function loadPreviews() {
   previewLoading.value = true;
   try {
     const previews = await Promise.all(
-      targets.map((item) => getLaunchPreview(item.template.id)),
+      targets.map((item) => getLaunchPreview(item.template.id, item.periodKey)),
     );
     if (requestId !== previewRequestId) return false;
     targets.forEach((item, index) => {
@@ -240,7 +252,7 @@ async function submit() {
     }
     if (reviewedRelations !== reviewerSignature.value) {
       step.value = 1;
-      message.warning('评分人关系已变化，请重新核对后再发起');
+      message.warning('任职或评分人关系已变化，请重新核对后再发起');
       return;
     }
     const launchedCount = totalSelected.value;
@@ -250,6 +262,7 @@ async function submit() {
         remark: form.remark.trim(),
         startDate: form.startDate,
         items: items.value.map((item) => ({
+          ...rosterConfirmation(item),
           name: item.name.trim(),
           periodKey: item.periodKey.trim(),
           templateId: item.template.id,
@@ -440,6 +453,8 @@ onMounted(initialize);
                 >
               </div>
             </div>
+            <Button v-if="personsOf(item).some(person => person.employment?.recommended && !personIssue(person))"
+              size="small" @click="addRecommended(item)">加入岗位匹配人员</Button>
             <Table
               :columns="personColumns"
               :data-source="personsOf(item)"
@@ -454,6 +469,10 @@ onMounted(initialize);
                   v-if="column.dataIndex === 'superiorSupervisorUserName'"
                   >{{ managerNamesText(record) }}</template
                 >
+                <template v-else-if="column.dataIndex === 'employment'">
+                  <Tag v-if="record.employment?.recommended" color="blue">岗位匹配</Tag>
+                  {{ employmentText(record.employment) }}
+                </template>
                 <template v-else-if="column.dataIndex === 'validation'"
                   ><Tag :color="personIssue(record) ? 'error' : 'success'">{{
                     personIssue(record) || '可发起'
@@ -497,7 +516,7 @@ onMounted(initialize);
             </div>
             <h4>被考核人与评分人</h4>
             <Table
-              :columns="personColumns.slice(0, 3)"
+              :columns="personColumns.slice(0, 4)"
               :data-source="selectedPersonsOf(item)"
               :pagination="false"
               :scroll="{ x: 520 }"
@@ -507,7 +526,7 @@ onMounted(initialize);
                 ><template
                   v-if="column.dataIndex === 'superiorSupervisorUserName'"
                   >{{ managerNamesText(record) }}</template
-                ></template
+                ><template v-else-if="column.dataIndex === 'employment'">{{ employmentText(record.employment) }}</template></template
               ></Table
             >
             <h4>指标快照</h4>

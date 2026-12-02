@@ -454,7 +454,7 @@ function cell(row: DocumentRow, key: string) {
   if (key === 'transferStatus')
     return transferStatusLabel(row.record.transferStatus);
   if (effectiveKind.value === 'receipts' && key === 'status')
-    return receiptStatusLabel(row.record.status);
+    return receiptStatusLabel(row.record.status, row.record.approvalStage);
   if (key === 'allocationType') return allocationKind(row.record);
   if (key === 'issuerName') return invoiceIssuer(row.record) ?? '未填写';
   if (key === 'buyerInfo')

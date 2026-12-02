@@ -76,12 +76,13 @@ describe('company skill visibility and ownership', () => {
     ).toBe(true);
   });
 
-  it('requires an effective department before presenting a published skill', () => {
+  it('shows published skills shared with one or more effective departments', () => {
     const privateScope = { scope: 'PRIVATE', departmentIds: [] };
     for (const visibility of [
       undefined,
       { scope: 'COMPANY', departmentIds: [] } as const,
-      { scope: 'DEPARTMENTS', departmentIds: ['10', '11'] } as const,
+      { scope: 'DEPARTMENTS', departmentIds: [] } as const,
+      { scope: 'DEPARTMENTS', departmentIds: ['10', 'invalid'] } as const,
     ]) {
       const entry = skill({
         visibility: visibility && {
@@ -94,13 +95,14 @@ describe('company skill visibility and ownership', () => {
         filterSkills([entry], { query: '', tab: 'square', userId: '9' }),
       ).toEqual([]);
     }
-    const effective = {
-      scope: 'DEPARTMENTS' as const,
-      departmentIds: ['9007199254740993'],
-    };
-    expect(skillVisibility(skill({ visibility: effective }))).toEqual(
-      effective,
-    );
+    for (const departmentIds of [['9007199254740993'], ['10', '11']]) {
+      const visibility = { scope: 'DEPARTMENTS' as const, departmentIds };
+      const entry = skill({ visibility });
+      expect(skillVisibility(entry)).toEqual(visibility);
+      expect(filterSkills([entry], { query: '', tab: 'square' })).toEqual([
+        entry,
+      ]);
+    }
   });
 });
 

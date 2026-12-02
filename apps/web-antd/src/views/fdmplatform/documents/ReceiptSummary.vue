@@ -50,7 +50,7 @@ const facts = computed(() =>
                 : 'warning'
           "
         >
-          {{ receiptStatusLabel(record.status) }}
+          {{ receiptStatusLabel(record.status, record.approvalStage) }}
         </Tag>
       </div>
       <div class="receipt-summary__amount">

@@ -69,6 +69,16 @@ const next = (value: Contract, groups: WorkboardGroup[] = []) =>
   contractNextStep(value, contractMainline(value), groups);
 
 describe('contract main line', () => {
+  it('offers receipt registration while the contract approval is pending', () => {
+    const pending = contract({ status: 'DRAFT', approvalStage: 'DINGTALK' });
+    expect(next(pending)).toMatchObject({
+      title: '等待合同审批',
+      button: '登记回款',
+      action: { type: 'quick', kind: 'receipts', action: 'CREATE_RECEIPT' },
+    });
+    expect(next({ ...pending, allowedActions: [] }).action).toBeUndefined();
+  });
+
   it('measures ordered, arrived and produced quantities per product, excluding cancelled and returned amounts', () => {
     const value = contract({
       purchaseOrders: [

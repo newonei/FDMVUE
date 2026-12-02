@@ -38,6 +38,7 @@ import {
   validateTemplateProcess,
 } from '#/api/fdmperformance';
 import { getSimpleDeptList } from '#/api/system/dept';
+import { getSimplePostList } from '#/api/system/post';
 import { getSimpleUserList } from '#/api/system/user';
 
 import {
@@ -73,6 +74,12 @@ const indicatorImportPagination = reactive({
 });
 const departments = ref<SystemDeptApi.Dept[]>([]);
 const users = ref<SystemUserApi.User[]>([]);
+const posts = ref<Array<{ label: string; value: number }>>([]);
+const postOptions = computed(() => [
+  ...posts.value,
+  ...(form.postIds || []).filter(id => !posts.value.some(post => post.value === id))
+    .map(id => ({ label: `历史岗位（编号 ${id}）`, value: id })),
+]);
 /** Supervisors may only assess their own subordinates; null means unrestricted. */
 const assessableUserIds = ref<null | Set<number>>(null);
 const indicators = ref<JixiaoApi.Indicator[]>([]);
@@ -324,6 +331,9 @@ function search() {
 }
 
 async function loadOptions() {
+  void getSimplePostList().then(list => {
+    posts.value = list.flatMap(post => post.id == null ? [] : [{ label: post.name, value: post.id }]);
+  }).catch(() => { posts.value = []; });
   const [userList, indicatorList, processData, departmentList, assessableIds] =
     await Promise.all([
       getSimpleUserList(),
@@ -345,6 +355,7 @@ function resetForm() {
   Object.assign(form, {
     dimensions: [],
     id: undefined,
+    postIds: [],
     name: '',
     periodType: 'MONTH',
     persons: [],
@@ -704,6 +715,10 @@ onMounted(async () => {
                 />
               </Form.Item>
             </div>
+            <Form.Item label="适用岗位" help="发起时，按考核期末有效主岗和兼岗推荐名单。留空可按人员名单发起。">
+              <Select v-model:value="form.postIds" :options="postOptions" mode="multiple"
+                option-filter-prop="label" allow-clear show-search placeholder="选择适用岗位" />
+            </Form.Item>
             <Form.Item label="备注">
               <Input v-model:value="form.remark" />
             </Form.Item>

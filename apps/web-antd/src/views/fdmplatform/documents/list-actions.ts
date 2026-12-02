@@ -80,6 +80,8 @@ export function documentListNextStep(
       return related('SAVE_PLAN');
     }
     case 'receipts': {
+      if (status === 'PENDING' && record.approvalStage === 'DINGTALK')
+        return { hint: '回款审批中，可查看审批进度' };
       return status === 'PENDING'
         ? own('CONFIRM_RECEIPT', '确认回款')
         : {

@@ -10,7 +10,7 @@ export namespace SystemUserApi {
     nickname: string;
     deptId: number;
     deptName?: string;
-    postIds: string[];
+    postIds?: number[] | null;
     email: string;
     mobile: string;
     sex: number;

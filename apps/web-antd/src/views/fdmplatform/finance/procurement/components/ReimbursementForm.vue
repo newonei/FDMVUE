@@ -46,6 +46,7 @@ import { errorText, expenseCategories } from '../../../data';
 import { documentLabel } from '../../../document-label';
 import { currencyOptions } from '../../../products/model';
 import { downloadBlob } from '../../../purchase/manage/model';
+import { reimbursementGroupLabels } from '../reimbursements/groups';
 import ExpenseSourcePicker from './ExpenseSourcePicker.vue';
 import {
   copyReimbursementLine,
@@ -74,6 +75,14 @@ const emit = defineEmits<{
 const root = ref<HTMLElement>();
 const form = reactive(reimbursementDraft({}, newIdempotencyKey));
 const me = ref<ExpenseContext>();
+const reimbursementGroup = computed(() =>
+  props.record
+    ? (props.record.reimbursementGroup ?? 'GENERAL')
+    : me.value?.reimbursementGroup,
+);
+const requiresContract = computed(
+  () => reimbursementGroup.value === 'CONTRACT',
+);
 const pageError = ref('');
 const lookupError = ref('');
 const loadingOptions = ref(false);
@@ -295,8 +304,13 @@ function validation(field: string) {
     : {};
 }
 async function save(submit = false) {
-  if (props.saving) return;
-  const error = validateReimbursement(form, submit);
+  if (props.saving || (submit && !reimbursementGroup.value)) return;
+  const error = validateReimbursement(
+    form,
+    submit,
+    localDate(),
+    reimbursementGroup.value,
+  );
   pageError.value = error?.message ?? submissionFilesError(pending.value);
   errorField.value = error?.field ?? '';
   if (pageError.value) {
@@ -318,7 +332,9 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
   <div ref="root" class="reimbursement-editor">
     <header class="editor-bar">
       <div>
-        <span class="editor-kicker">费用报销</span>
+        <span v-if="reimbursementGroup" class="editor-kicker">
+          {{ reimbursementGroupLabels[reimbursementGroup] }}
+        </span>
         <h2>{{ record ? '编辑报销单' : '新建费用报销' }}</h2>
       </div>
       <div class="editor-actions">
@@ -326,7 +342,7 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
           保存草稿
 </Button><Button
           type="primary"
-          :disabled="saving"
+          :disabled="saving || !reimbursementGroup"
           :loading="saving"
           @click="save(true)"
         >
@@ -506,36 +522,49 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
                 placeholder="说明这笔费用用于什么事项"
               />
             </Form.Item>
-            <div class="expense-source">
-              <span class="source-caption">关联业务</span><span class="source-label">{{
-                line.contractId
-                  ? sourceLabels[sourceKey(line)] || '正在读取关联单据…'
-                  : '不关联业务单据'
-              }}</span>
-              <div class="source-actions">
-                <Button
-                  size="small"
-                  :disabled="saving"
-                  @click="openPicker(line, 'ORDER')"
-                >
-                  选择采购单
-</Button><Button
-                  size="small"
-                  :disabled="saving"
-                  @click="openPicker(line, 'CONTRACT')"
-                >
-                  选择合同
-</Button><Button
-                  v-if="line.contractId"
-                  type="text"
-                  size="small"
-                  :disabled="saving"
-                  @click="clearSource(line)"
-                >
-                  清除
-                </Button>
+            <Form.Item
+              :label="requiresContract ? '关联合同' : '关联业务'"
+              :required="requiresContract"
+              :data-field="`line-${line.localKey}-source`"
+              v-bind="validation(`line-${line.localKey}-source`)"
+            >
+              <div class="expense-source">
+                <span class="source-label">
+                  {{
+                    line.contractId
+                      ? sourceLabels[sourceKey(line)] || '正在读取关联单据…'
+                      : requiresContract
+                        ? '请选择合同或采购单'
+                        : '不关联业务单据'
+                  }}
+                </span>
+                <div class="source-actions">
+                  <Button
+                    size="small"
+                    :disabled="saving"
+                    @click="openPicker(line, 'CONTRACT')"
+                  >
+                    选择合同
+                  </Button>
+                  <Button
+                    size="small"
+                    :disabled="saving"
+                    @click="openPicker(line, 'ORDER')"
+                  >
+                    选择采购单
+                  </Button>
+                  <Button
+                    v-if="line.contractId"
+                    type="text"
+                    size="small"
+                    :disabled="saving"
+                    @click="clearSource(line)"
+                  >
+                    清除
+                  </Button>
+                </div>
               </div>
-            </div>
+            </Form.Item>
             <Form.Item
               v-if="line.contractId"
               label="归属产品"
@@ -973,11 +1002,6 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
   align-items: center;
   padding: 10px 0;
   border-top: 1px dashed var(--expense-line);
-}
-
-.source-caption {
-  font-size: 12px;
-  color: var(--expense-muted);
 }
 
 .source-label {

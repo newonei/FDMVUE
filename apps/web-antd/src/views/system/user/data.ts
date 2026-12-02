@@ -329,6 +329,12 @@ export function useGridColumns(
       minWidth: 120,
     },
     {
+      field: 'postIds',
+      title: '岗位',
+      minWidth: 180,
+      slots: { default: 'employeePosts' },
+    },
+    {
       field: 'mobile',
       title: '手机号码',
       minWidth: 120,

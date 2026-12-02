@@ -118,11 +118,17 @@ vi.mock('ant-design-vue', () => {
     Select: defineComponent({
       props: {
         disabled: Boolean,
+        mode: { type: String, default: '' },
         options: {
-          type: Array as PropType<{ label: string; value: string }[]>,
+          type: Array as PropType<
+            { disabled?: boolean; label: string; value: string }[]
+          >,
           default: () => [],
         },
-        value: { type: String, default: '' },
+        value: {
+          type: [String, Array] as PropType<string | string[]>,
+          default: '',
+        },
       },
       emits: ['update:value'],
       setup: (props, context) => () =>
@@ -131,18 +137,28 @@ vi.mock('ant-design-vue', () => {
           {
             ...context.attrs,
             disabled: props.disabled,
-            onChange: (event: Event) =>
+            multiple: props.mode === 'multiple',
+            onChange: (event: Event) => {
+              const element = event.target as HTMLSelectElement;
               context.emit(
                 'update:value',
-                (event.target as HTMLSelectElement).value,
-              ),
+                element.multiple
+                  ? [...element.options]
+                      .filter(({ selected }) => selected)
+                      .map(({ value }) => value)
+                  : element.value,
+              );
+            },
           },
-          props.options?.map(({ label, value }) =>
+          props.options?.map(({ disabled, label, value }) =>
             h(
               'option',
               {
+                disabled,
                 value,
-                selected: props.value === value,
+                selected: Array.isArray(props.value)
+                  ? props.value.includes(value)
+                  : props.value === value,
               },
               label,
             ),
@@ -199,6 +215,18 @@ function findButton(text: string, container: ParentNode = host) {
 function card(id: string) {
   return host.querySelector<HTMLElement>(`[data-skill-id="${id}"]`)!;
 }
+function departmentSelect() {
+  return host.querySelector<HTMLSelectElement>(
+    'select[aria-label="可见部门"]',
+  )!;
+}
+function selectDepartments(...ids: string[]) {
+  const select = departmentSelect();
+  for (const option of select.options) {
+    option.selected = ids.includes(option.value);
+  }
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+}
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.user.userRoles = [];
@@ -219,6 +247,8 @@ beforeEach(() => {
   });
   mocks.departments.mockResolvedValue([
     { id: '10', name: '运营部', parentId: null },
+    { id: '11', name: '设计部', parentId: null },
+    { id: '12', name: '商品设计', parentId: '11' },
   ]);
   mocks.download.mockResolvedValue(
     new Blob(['zip'], { type: 'application/zip' }),
@@ -269,7 +299,11 @@ describe('company skill sharing page', () => {
     expect(host.textContent).toContain('删除被拒绝');
   });
 
-  it('only offers private and own department sharing and saves the current department automatically', async () => {
+  it('prefills the existing department and saves multiple selected departments', async () => {
+    mocks.catalog.mockResolvedValueOnce({
+      revision: 'r1',
+      entries: [skill({ id: 'draft', published: false })],
+    });
     await mount();
     findButton('我的技能').click();
     await flush();
@@ -278,19 +312,21 @@ describe('company skill sharing page', () => {
     const scope = host.querySelector<HTMLSelectElement>(
       'select[aria-label="可见范围"]',
     )!;
-    expect(scope.value).toBe('PRIVATE');
+    expect(scope.value).toBe('DEPARTMENTS');
     expect([...scope.options].map(({ textContent }) => textContent)).toEqual([
       '仅自己',
-      '本部门',
+      '指定部门',
     ]);
-    scope.value = 'DEPARTMENTS';
-    scope.dispatchEvent(new Event('change', { bubbles: true }));
-    await flush();
     expect(mocks.departments).toHaveBeenCalledOnce();
-    expect(host.textContent).toContain('运营部');
+    expect(
+      [...departmentSelect().selectedOptions].map(({ value }) => value),
+    ).toEqual(['10']);
+    expect(departmentSelect().textContent).toContain('设计部 / 商品设计');
+    selectDepartments('11', '12');
+    await flush();
     const visibility = {
       scope: 'DEPARTMENTS' as const,
-      departmentIds: ['10'],
+      departmentIds: ['11', '12'],
     };
     const saved = skill({ id: 'draft', published: false, visibility });
     mocks.setVisibility.mockResolvedValueOnce(saved);
@@ -298,12 +334,11 @@ describe('company skill sharing page', () => {
     findButton('保存可见范围').click();
     await flush();
     expect(mocks.setVisibility).toHaveBeenCalledWith('draft', visibility);
-    expect(card('draft').textContent).toContain('本部门');
+    expect(card('draft').textContent).toContain('指定部门');
     expect(host.querySelector('section[aria-label="设置可见范围"]')).toBeNull();
   });
 
-  it('keeps department sharing unavailable until the account has a current department', async () => {
-    mocks.departments.mockResolvedValueOnce([]);
+  it('requires an explicit selection before saving department sharing', async () => {
     await mount();
     findButton('我的技能').click();
     await flush();
@@ -315,14 +350,14 @@ describe('company skill sharing page', () => {
     scope.value = 'DEPARTMENTS';
     scope.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
-    expect(host.textContent).toContain('当前账号没有可用的所属部门');
+    expect(departmentSelect().selectedOptions).toHaveLength(0);
     findButton('保存可见范围').click();
     await flush();
     expect(mocks.setVisibility).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('请确认当前账号的所属部门');
+    expect(host.textContent).toContain('请至少选择一个可见部门');
   });
 
-  it('uploads selected ZIP as a draft and switches to my skills without publishing', async () => {
+  it('uploads a draft with the selected departments and switches to my skills', async () => {
     await mount();
     findButton('上传技能').click();
     await flush();
@@ -331,7 +366,11 @@ describe('company skill sharing page', () => {
     Object.defineProperty(input, 'files', { value: [file] });
     input.dispatchEvent(new Event('change', { bubbles: true }));
     mocks.upload.mockResolvedValueOnce(
-      skill({ id: 'uploaded', published: false }),
+      skill({
+        id: 'uploaded',
+        published: false,
+        visibility: { scope: 'DEPARTMENTS', departmentIds: ['11', '12'] },
+      }),
     );
     const scope = host.querySelector<HTMLSelectElement>(
       'select[aria-label="可见范围"]',
@@ -339,6 +378,8 @@ describe('company skill sharing page', () => {
     expect(scope.value).toBe('PRIVATE');
     scope.value = 'DEPARTMENTS';
     scope.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    selectDepartments('11', '12');
     await flush();
     findButton('上传为草稿').click();
     await flush();
@@ -348,7 +389,7 @@ describe('company skill sharing page', () => {
       version: '1.0.0',
       category: '通用',
       license: '未声明',
-      visibility: { scope: 'DEPARTMENTS', departmentIds: ['10'] },
+      visibility: { scope: 'DEPARTMENTS', departmentIds: ['11', '12'] },
     });
     expect(mocks.publish).not.toHaveBeenCalled();
     expect(card('uploaded')).toBeTruthy();

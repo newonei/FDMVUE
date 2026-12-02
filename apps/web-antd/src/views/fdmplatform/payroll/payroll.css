@@ -1,14 +1,14 @@
 .payroll-workspace {
-  --ink: #292630;
-  --muted: #746c79;
-  --line: #e9e4eb;
-  --accent: #613a55;
-  --accent-text: #613a55;
-  --accent-dark: #4b2b42;
-  --tint: #f3edf2;
-  --subtle: #faf8fa;
+  --ink: #192e29;
+  --muted: #52675f;
+  --line: #d9e1d8;
+  --accent: #215846;
+  --accent-text: #256550;
+  --accent-dark: #193f34;
+  --tint: #edf2eb;
+  --subtle: #f8faf6;
   --panel: #fff;
-  --page: #f6f5f7;
+  --page: #f5f6f1;
 
   width: 100%;
   min-width: 0;
@@ -20,16 +20,16 @@
 }
 
 .dark .payroll-workspace {
-  --ink: #f0edf2;
-  --muted: #c3b8c7;
-  --line: #413745;
-  --accent: #73506b;
-  --accent-text: #e7bfdc;
-  --accent-dark: #674460;
-  --tint: #3e2c3b;
-  --subtle: #2d2730;
-  --panel: #26222a;
-  --page: #1e1a21;
+  --ink: #e4eee6;
+  --muted: #b1c3b7;
+  --line: #394c43;
+  --accent: #285c49;
+  --accent-text: #afd5b6;
+  --accent-dark: #29503f;
+  --tint: #293932;
+  --subtle: #22302a;
+  --panel: #1c2825;
+  --page: #141d1b;
 }
 
 h1,
@@ -55,7 +55,7 @@ button:not(:disabled) {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid #94728c;
+  outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
 

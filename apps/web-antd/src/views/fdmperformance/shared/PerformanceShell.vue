@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Page } from '@vben/common-ui';
+import HrmWorkspace from '#/views/fdmhrm/shared/HrmWorkspace.vue';
 import { Alert, Button, Tag } from 'ant-design-vue';
 
 import { usePerformanceAccess } from './access';
@@ -41,15 +41,10 @@ onMounted(loadAccess);
 </script>
 
 <template>
-  <Page auto-content-height>
+  <HrmWorkspace auto-content-height section="智能绩效" :title="title">
+    <template v-if="description" #summary>{{ description }}</template>
+    <template v-if="access" #tools><Tag>{{ ROLE_LABELS[access.role] }}</Tag></template>
     <div class="performance-shell">
-      <header class="workspace-header">
-        <div>
-          <h1>{{ title }}</h1>
-          <p v-if="description">{{ description }}</p>
-        </div>
-        <Tag v-if="access">{{ ROLE_LABELS[access.role] }}</Tag>
-      </header>
       <nav class="workspace-nav" aria-label="智能绩效导航">
         <Button
           v-for="link in links"
@@ -78,28 +73,12 @@ onMounted(loadAccess);
         <slot></slot>
       </main>
     </div>
-  </Page>
+  </HrmWorkspace>
 </template>
 
 <style scoped>
 .performance-shell {
   min-height: calc(100vh - 96px);
-}
-.workspace-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.workspace-header h1 {
-  margin: 0;
-  font-size: 23px;
-  font-weight: 650;
-}
-.workspace-header p {
-  margin: 6px 0 0;
-  color: hsl(var(--muted-foreground));
 }
 .workspace-nav {
   display: flex;

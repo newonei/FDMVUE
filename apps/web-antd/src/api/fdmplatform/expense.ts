@@ -6,6 +6,13 @@ import { requestClient } from '#/api/request';
 
 const base = '/fdmplatform/v1/expense';
 
+export type ReimbursementGroup =
+  | 'B2C'
+  | 'CONTRACT'
+  | 'FINANCE'
+  | 'GENERAL'
+  | 'HR';
+
 export interface ExpenseEntity {
   active?: boolean;
   id: string;
@@ -21,13 +28,16 @@ export interface ExpenseContext {
   departmentName?: string;
   entities?: ExpenseEntity[];
   lastPayee?: { payeeAccount?: string; payeeName?: string };
+  reimbursementGroup: ReimbursementGroup;
   userId: number;
   userName: string;
+  visibleReimbursementGroups: ReimbursementGroup[];
 }
 export interface ExpensePageParams {
   category?: string;
   contractId?: string;
   from?: string;
+  group?: ReimbursementGroup;
   keyword?: string;
   orderId?: string;
   pageNo: number;
@@ -88,6 +98,10 @@ export function getExpenseSource(contractId: string, orderId?: string) {
     params: { contractId, orderId: orderId || undefined },
   });
 }
-export function getExpenseSummary(params: { from?: string; to?: string }) {
+export function getExpenseSummary(params: {
+  from?: string;
+  group?: ReimbursementGroup;
+  to?: string;
+}) {
   return requestClient.get<ExpenseSummary>(`${base}/summary`, { params });
 }

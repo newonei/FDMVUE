@@ -47,6 +47,7 @@ import AiCheckPanel from '#/views/fdmaicheck/components/AiCheckPanel.vue';
 
 import AttachmentPanel from '../components/AttachmentPanel.vue';
 import ContractFilesPanel from '../components/ContractFilesPanel.vue';
+import DocumentApprovalPanel from '../components/DocumentApprovalPanel.vue';
 import LineTable from '../components/LineTable.vue';
 import { errorText, label, money, receiptStatusLabel, rows } from '../data';
 import { formatTemporalField } from '../date-display';
@@ -377,7 +378,7 @@ function display(key: string) {
   if (key === 'allocationType') return allocationKind(record.value!);
   const value = record.value?.[key];
   if (props.kind === 'receipts' && key === 'status')
-    return receiptStatusLabel(value);
+    return receiptStatusLabel(value, record.value?.approvalStage);
   const formatted =
     migrationCell(record.value ?? {}, key) ??
     receiptFxDisplay(record.value ?? {}, key) ??
@@ -797,7 +798,27 @@ const mainAction = computed(() => {
         >
           {{ filesOpen ? '收起附件' : '凭证附件' }}
         </Button>
-</Space><ReceiptSections
+      </Space>
+      <Alert
+        v-if="
+          receipt &&
+          typeof record.approvalRemark === 'string' &&
+          record.approvalRemark
+        "
+        :message="record.approvalRemark"
+        type="warning"
+        show-icon
+      />
+      <DocumentApprovalPanel
+        v-if="receipt && open"
+        :target="{
+          docType: 'CUSTOMER_RECEIPT',
+          contractId: contract.id,
+          id: record.id,
+        }"
+        @changed="updated"
+      />
+      <ReceiptSections
         v-if="receipt"
         :contract="contract"
         :record="record"

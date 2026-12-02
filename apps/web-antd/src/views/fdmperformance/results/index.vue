@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import ReviewEvidence from '#/views/fdmhrm/growth/ReviewEvidence.vue';
+import ReviewActionLink from '../shared/ReviewActionLink.vue';
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type { JixiaoApi } from '#/api/fdmperformance';
@@ -566,6 +568,7 @@ onMounted(async () => {
     </Modal>
 
     <Drawer v-model:open="reviewOpen" :width="640" title="绩效复盘">
+      <ReviewEvidence v-if="reviewOpen && activeReview?.id" :review-id="activeReview.id" />
       <Form v-if="activeReview" layout="vertical">
         <Form.Item label="员工">{{ activeReview.userName }}</Form.Item>
         <Form.Item label="触发等级">{{ activeReview.triggerGrade }}</Form.Item>
@@ -580,6 +583,7 @@ onMounted(async () => {
         </Form.Item>
         <Form.Item label="四、改进方向与目标">
           <Textarea disabled :rows="3" :value="activeReview.improvementPlan" />
+          <ReviewActionLink v-if="reviewOpen" :review="activeReview" />
         </Form.Item>
         <Form.Item label="五、主管提供的辅导与支持措施">
           <Textarea disabled :rows="3" :value="activeReview.supportNeeded" />

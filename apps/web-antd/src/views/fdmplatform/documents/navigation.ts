@@ -1,3 +1,4 @@
+import type { SalesChannel } from '../sales-channel';
 import type { DocumentKind } from './model';
 
 import type { BusinessRecord, Contract, DocumentRow } from '#/api/fdmplatform';
@@ -19,7 +20,7 @@ export type RelatedTarget =
       type: 'document';
     }
   | { contractId: string; documentId: string; type: 'customs' }
-  | { contractId: string; type: 'contract' }
+  | { contractId: string; salesChannel?: SalesChannel; type: 'contract' }
   | { id: string; type: 'customer' | 'product' | 'supplier' }
   | { id: string; type: 'procurementFinance' }
   | { kind: DocumentKind; standaloneId: string; type: 'businessDocument' }
@@ -39,9 +40,14 @@ export function entityTarget(
   const value = referenceId(id);
   return value ? { type, id: value } : undefined;
 }
-export function contractTarget(id: unknown): RelatedTarget | undefined {
+export function contractTarget(
+  id: unknown,
+  salesChannel?: SalesChannel,
+): RelatedTarget | undefined {
   const contractId = referenceId(id);
-  return contractId ? { type: 'contract', contractId } : undefined;
+  return contractId
+    ? { type: 'contract', contractId, salesChannel }
+    : undefined;
 }
 export function documentTarget(
   kind: DocumentKind,
@@ -129,7 +135,10 @@ export function navigationRoute(
   path: string;
   query: Record<string, string>;
 } {
-  return channelRoute(targetRoute(target), fromPath);
+  const location = targetRoute(target);
+  return target.type === 'contract' && target.salesChannel
+    ? location
+    : channelRoute(location, fromPath);
 }
 function targetRoute(target: RelatedTarget): {
   path: string;
@@ -155,7 +164,10 @@ function targetRoute(target: RelatedTarget): {
     };
   if (target.type === 'contract')
     return {
-      path: '/fdmwaimao/platform-contracts',
+      path:
+        target.salesChannel === 'DOMESTIC'
+          ? '/neixiao/platform-contracts'
+          : '/fdmwaimao/platform-contracts',
       query: { contractId: target.contractId },
     };
   if (target.type === 'document')

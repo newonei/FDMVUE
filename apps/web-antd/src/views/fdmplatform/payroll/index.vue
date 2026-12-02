@@ -31,6 +31,7 @@ import {
   ref,
   watch,
 } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
@@ -102,6 +103,7 @@ import {
 } from './model';
 import PayrollDashboard from './PayrollDashboard.vue';
 import PayrollFiltersBar from './PayrollFilters.vue';
+import PayrollHandoffPicker from './PayrollHandoffPicker.vue';
 import PayrollReconciliation from './PayrollReconciliation.vue';
 import PayrollSlipFields from './PayrollSlipFields.vue';
 
@@ -161,20 +163,27 @@ const canConfigure = computed(() =>
   hasAccessByCodes(['fdmplatform:payroll:settings']),
 );
 
-const tab = ref<Tab>('overall');
+const route = useRoute();
+const linkedMonth = () => {
+  const value = route?.query.month;
+  return typeof value === 'string' && validMonth(value) ? value : undefined;
+};
+const tab = ref<Tab>(
+  linkedMonth() && route?.query.tab === 'detail' ? 'detail' : 'overall',
+);
 const monthlyWork = computed(
   () =>
     tab.value === 'overview' ||
     tab.value === 'detail' ||
     tab.value === 'delivery',
 );
-const initialMonth = ref(monthOffset(currentMonth(), -1));
+const initialMonth = ref(linkedMonth() ?? monthOffset(currentMonth(), -1));
 const filters = ref<PayrollFilters>({
   employeeName: '',
   endMonth: initialMonth.value,
   startMonth: initialMonth.value,
 });
-let initializedPeriod = false;
+let initializedPeriod = !!linkedMonth();
 const month = computed(() => filters.value.endMonth);
 const singleMonth = computed(() => filters.value.startMonth === month.value);
 const rangeLabel = computed(() =>
@@ -186,6 +195,32 @@ const company = ref('');
 const department = ref('');
 const region = ref('');
 const payingCompany = ref<null | string>(null);
+watch(
+  () => [
+    route?.query.month,
+    route?.query.tab,
+    route?.query.company,
+    route?.query.department,
+  ],
+  () => {
+    const targetMonth = linkedMonth();
+    if (!targetMonth) return;
+    initializedPeriod = true;
+    filters.value = {
+      employeeName: '',
+      startMonth: targetMonth,
+      endMonth: targetMonth,
+    };
+    company.value =
+      typeof route?.query.company === 'string' ? route.query.company : '';
+    department.value =
+      company.value && typeof route?.query.department === 'string'
+        ? route.query.department
+        : '';
+    if (route?.query.tab === 'detail') tab.value = 'detail';
+  },
+  { immediate: true },
+);
 const scope = computed(() => ({
   company: company.value || undefined,
   department: department.value || undefined,
@@ -877,6 +912,7 @@ function releaseDialog() {
   historyRequest++;
   worksheetFile.value = undefined;
   importResult.value = undefined;
+  handoffIds.value = [];
   importPayingCompany.value = '';
   importPreviewContext.value = undefined;
   importError.value = '';
@@ -1026,13 +1062,20 @@ const displayedFields = computed(() =>
 );
 
 const importMonth = ref(month.value);
+const handoffIds = ref<number[]>([]);
 const importPayingCompany = ref('');
 const worksheetFile = ref<File>();
 const importResult = ref<PayrollImportPreview>();
-const importPreviewContext = ref<{ month: string; payer?: string }>();
+const importPreviewContext = ref<{
+  handoffs: number[];
+  month: string;
+  payer?: string;
+}>();
 const importPreviewCurrent = computed(
   () =>
     importPreviewContext.value?.month === importMonth.value &&
+    importPreviewContext.value?.handoffs.join(',') ===
+      handoffIds.value.join(',') &&
     (importPreviewContext.value?.payer ?? '') ===
       importPayingCompany.value.trim(),
 );
@@ -1056,6 +1099,7 @@ async function processFile(file?: File) {
   const request = ++importRequest;
   const period = importMonth.value;
   const payer = importPayingCompany.value.trim() || undefined;
+  const handoffs = [...handoffIds.value];
   importError.value = '';
   importResult.value = undefined;
   importPreviewContext.value = undefined;
@@ -1077,9 +1121,9 @@ async function processFile(file?: File) {
   }
   importLoading.value = true;
   try {
-    const result = await previewPayrollImport(file, period, payer);
+    const result = await previewPayrollImport(file, period, payer, handoffs);
     if (request === importRequest) {
-      importPreviewContext.value = { month: period, payer };
+      importPreviewContext.value = { month: period, payer, handoffs };
       importResult.value = result;
     }
   } catch (error) {
@@ -1098,7 +1142,10 @@ function dropFile(event: DragEvent) {
   dragOver.value = false;
   void processFile(event.dataTransfer?.files[0]);
 }
-watch(importMonth, () => void processFile(worksheetFile.value));
+watch(importMonth, () => {
+  handoffIds.value = [];
+});
+watch(handoffIds, () => void processFile(worksheetFile.value));
 
 async function downloadTemplate() {
   if (!validMonth(importMonth.value)) {
@@ -1144,6 +1191,7 @@ async function confirmImport() {
       period,
       preview.version,
       payer,
+      context.handoffs,
     );
     if (!active.value) return;
     company.value = '';
@@ -2007,6 +2055,12 @@ function showNotice(item: PayrollPeriodDelivery) {
                 @change="processFile(worksheetFile)"
               />
             </label>
+            <PayrollHandoffPicker
+              v-if="validMonth(importMonth)"
+              :month="importMonth"
+              :disabled="importSaving"
+              v-model:ids="handoffIds"
+            />
             <label
               class="drop-zone"
               :class="{ dragging: dragOver }"

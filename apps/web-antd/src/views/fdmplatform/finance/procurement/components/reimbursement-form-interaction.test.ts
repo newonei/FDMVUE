@@ -18,6 +18,8 @@ vi.mock('#/api/fdmplatform/expense', () => ({
     userId: 1,
     userName: '申请人',
     departmentName: '行政部',
+    reimbursementGroup: 'GENERAL',
+    visibleReimbursementGroups: ['GENERAL'],
     lastPayee: { payeeName: '申请人', payeeAccount: '招行 6222' },
   }),
   getExpenseSource: vi

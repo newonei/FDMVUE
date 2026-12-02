@@ -8,6 +8,7 @@ import {
   progressText,
   recordLabel,
   remarkProblem,
+  timeText,
   waitedText,
 } from './document-approval';
 
@@ -66,6 +67,11 @@ describe('document approval panel', () => {
     expect(remarkProblem(true, '')).toBe('');
     expect(remarkProblem(false, '  ')).toBe('拒绝时请填写原因');
     expect(remarkProblem(false, '价格偏高')).toBe('');
+  });
+
+  it('uses Beijing time for the minute display in the shared approval panel', () => {
+    expect(timeText(1_796_177_494_000)).toBe('2026-12-02 10:11');
+    expect(timeText(1_796_180_272_859)).toBe('2026-12-02 10:57');
   });
 
   it('formats waiting time and record types', () => {

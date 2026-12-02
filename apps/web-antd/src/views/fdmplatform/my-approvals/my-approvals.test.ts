@@ -86,6 +86,8 @@ vi.mock('../components/DocumentApprovalPanel.vue', () => ({
         h(
           'button',
           {
+            'data-contract-id': props.target.contractId,
+            'data-document-type': props.target.docType,
             onClick: () => {
               const canAction = Boolean(mocks.remainsActionable());
               const state = canAction ? 'RUNNING' : 'AGREED';
@@ -267,6 +269,34 @@ describe('my approvals', () => {
       expect.objectContaining({ pageNo: 1, scope: 'DONE' }),
     );
     await vi.waitFor(() => expect(root?.textContent).toContain(contract.title));
+  });
+
+  it('opens a receipt approval under its own document type and instance', async () => {
+    const receipt: MyApprovalRow = {
+      ...row('receipt-attempt', true),
+      contractId: 'contract-1',
+      detailPath:
+        '/caiwu/platform-receipts?contractId=contract-1&documentId=receipt-1',
+      docType: 'CUSTOMER_RECEIPT',
+      id: 'receipt-1',
+      title: '测试客户回款',
+    };
+    mocks.page.mockResolvedValue({ list: [receipt], partial: false, total: 1 });
+
+    mountWorkbench();
+    await click('回款记录');
+    expect(mocks.page).toHaveBeenLastCalledWith(
+      expect.objectContaining({ docType: 'CUSTOMER_RECEIPT', scope: 'TODO' }),
+    );
+    await vi.waitFor(() => expect(root?.textContent).toContain(receipt.title));
+    await click('办理审批');
+    const approval = findButton(receipt.approvalId);
+    expect(approval?.dataset.documentType).toBe('CUSTOMER_RECEIPT');
+    expect(approval?.dataset.contractId).toBe('contract-1');
+    await click('打开原单');
+    expect(
+      approvalDialog()?.querySelector('[aria-label="原单预览"]')?.textContent,
+    ).toBe(receipt.id);
   });
 
   it('opens the matching approval round, then refreshes the active scope after a decision', async () => {

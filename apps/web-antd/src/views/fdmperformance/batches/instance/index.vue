@@ -2,6 +2,7 @@
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type { JixiaoApi } from '#/api/fdmperformance';
+import { employmentText } from '../../shared/employment';
 import type { SystemUserApi } from '#/api/system/user';
 
 import {
@@ -1000,6 +1001,10 @@ onBeforeUnmount(() => {
       >
         <Descriptions.Item label="被考核人">
           {{ instance.userName }}
+        </Descriptions.Item>
+        <Descriptions.Item label="发起时的期末任职" :span="2">
+          {{ instance.employment ? employmentText(instance.employment) : '历史考核未记录任职快照' }}
+          <Tag v-if="instance.employment?.recommended" color="blue">发起时岗位匹配</Tag>
         </Descriptions.Item>
         <Descriptions.Item label="主管">
           {{ instance.supervisorUserName }}

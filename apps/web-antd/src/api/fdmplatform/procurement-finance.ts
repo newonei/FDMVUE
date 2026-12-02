@@ -1,4 +1,5 @@
 import type { BusinessDocumentFile, MigrationInfo } from './business-documents';
+import type { ReimbursementGroup } from './expense';
 import type { BusinessRecord, Decimal, PageResult } from './index';
 import type { PurchaseInvoice } from './procurement';
 
@@ -17,6 +18,7 @@ export type ProcurementFinanceType =
   | 'REIMBURSEMENT'
   | 'REQUEST';
 export interface ProcurementFinanceRecord extends BusinessRecord {
+  reimbursementGroup?: ReimbursementGroup;
   standaloneId?: string;
   recordType?: string;
   sourceAttachmentDocumentId?: string;
@@ -32,6 +34,11 @@ export interface ProcurementFinanceRecord extends BusinessRecord {
   contractId: string;
   contractCode?: string;
   contractInternalOrderNo?: string;
+  relatedContracts?: {
+    contractId: string;
+    internalOrderNo?: string;
+    salesChannel?: 'DOMESTIC' | 'FOREIGN';
+  }[];
   orderId: string;
   orderCode?: string;
   orderSubject?: null | string;

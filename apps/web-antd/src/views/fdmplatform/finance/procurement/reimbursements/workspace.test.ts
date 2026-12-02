@@ -1,6 +1,7 @@
 /* eslint-disable vue/one-component-per-file -- Small adapters exercise the real workspace queries and navigation. */
 import type { PropType } from 'vue';
 
+import type { ReimbursementGroup } from '#/api/fdmplatform/expense';
 import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-finance';
 
 import {
@@ -27,6 +28,23 @@ const mocks = vi.hoisted(() => ({
 }));
 // Isolate navigation from the locally linked vue-router runtime; route changes remain reactive.
 vi.mock('vue-router', () => ({
+  RouterLink: defineComponent({
+    props: {
+      to: {
+        type: Object as PropType<{
+          path: string;
+          query: Record<string, string>;
+        }>,
+        required: true,
+      },
+    },
+    setup: (props, ctx) => () =>
+      h(
+        'a',
+        { href: `${props.to.path}?${new URLSearchParams(props.to.query)}` },
+        ctx.slots.default?.(),
+      ),
+  }),
   useRoute: () => mocks.route,
   useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
 }));
@@ -187,7 +205,7 @@ async function settle() {
     await nextTick();
   }
 }
-async function mount(query = '') {
+async function mount(query = '', initialGroup?: ReimbursementGroup) {
   mocks.route = reactive({
     path: '/expenses',
     query: Object.fromEntries(new URLSearchParams(query)),
@@ -200,7 +218,7 @@ async function mount(query = '') {
   const router = { push: mocks.push, currentRoute: { value: mocks.route } };
   const host = document.createElement('div');
   document.body.append(host);
-  const app = createApp({ render: () => h(Workspace) });
+  const app = createApp({ render: () => h(Workspace, { initialGroup }) });
   app.mount(host);
   dispose.push(() => {
     app.unmount();
@@ -231,6 +249,121 @@ afterEach(() => {
 });
 
 describe('费用报销真实列表和付款事实', () => {
+  it.each([
+    ['CONTRACT', '合同费用报销（外贸、内销、采购共用）'],
+    ['HR', '人事费用报销'],
+    ['B2C', 'B2C费用报销'],
+  ] as const)(
+    '%s 仅显示可见分类，并在未授权入口回到本人报销分类',
+    async (ownGroup, ownLabel) => {
+      mocks.directory.mockResolvedValue({
+        reimbursementGroup: ownGroup,
+        canAudit: false,
+        visibleReimbursementGroups: [ownGroup, 'GENERAL'],
+      });
+
+      const { host } = await mount('', 'FINANCE');
+      const tabs = [
+        ...host.querySelectorAll('nav[aria-label="报销分类"] button'),
+      ].map((tab) => tab.textContent?.trim());
+      expect(tabs).toEqual(['全部分类', ownLabel, '通用及历史']);
+      expect(button(host, ownLabel).getAttribute('aria-pressed')).toBe('true');
+      expect(mocks.page).toHaveBeenLastCalledWith(
+        expect.objectContaining({ group: ownGroup, pageNo: 1 }),
+      );
+      expect(mocks.page).not.toHaveBeenCalledWith(
+        expect.objectContaining({ group: 'FINANCE' }),
+      );
+      button(host, '第二页').click();
+      await settle();
+      button(host, '通用及历史').click();
+      await settle();
+      expect(mocks.page).toHaveBeenLastCalledWith(
+        expect.objectContaining({ group: 'GENERAL', pageNo: 1 }),
+      );
+      expect(host.querySelector('.expense-create')).toBeNull();
+      button(host, '全部分类').click();
+      await settle();
+      expect(mocks.page).toHaveBeenLastCalledWith(
+        expect.objectContaining({ group: undefined }),
+      );
+      expect(button(host, '新建报销')).toBeDefined();
+    },
+  );
+
+  it('有财务报销查看权限时可以切换财务分类', async () => {
+    mocks.directory.mockResolvedValue({
+      reimbursementGroup: 'FINANCE',
+      canAudit: true,
+      visibleReimbursementGroups: [
+        'CONTRACT',
+        'FINANCE',
+        'HR',
+        'B2C',
+        'GENERAL',
+      ],
+    });
+
+    const { host } = await mount();
+    button(host, '人事费用报销').click();
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith(
+      expect.objectContaining({ group: 'HR', pageNo: 1 }),
+    );
+    expect(host.querySelector('.expense-create')).toBeNull();
+    button(host, '财务费用报销').click();
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith(
+      expect.objectContaining({ group: 'FINANCE', pageNo: 1 }),
+    );
+    expect(button(host, '新建报销')).toBeDefined();
+  });
+
+  it('显示一张报销关联的各合同内部单号，并按实际业务线打开合同', async () => {
+    mocks.page.mockResolvedValue({
+      list: [
+        {
+          ...entry(),
+          relatedContracts: [
+            {
+              contractId: 'domestic-1',
+              internalOrderNo: 'NX-2026-004',
+              salesChannel: 'DOMESTIC',
+            },
+            {
+              contractId: 'foreign-1',
+              internalOrderNo: 'WX-2026-023',
+              salesChannel: 'FOREIGN',
+            },
+            { contractId: 'missing-number', salesChannel: 'FOREIGN' },
+          ],
+        },
+        entry('expense-b'),
+      ],
+      total: 2,
+    });
+
+    const { host } = await mount();
+    const links = [
+      ...host.querySelectorAll('[data-row="expense-a"] .expense-contracts a'),
+    ];
+    expect(links.map((link) => link.textContent?.trim())).toEqual([
+      'NX-2026-004',
+      'WX-2026-023',
+      '内部单号待补齐',
+    ]);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/neixiao/platform-contracts?contractId=domestic-1',
+      '/fdmwaimao/platform-contracts?contractId=foreign-1',
+      '/fdmwaimao/platform-contracts?contractId=missing-number',
+    ]);
+    expect(
+      host
+        .querySelector('[data-row="expense-b"] .expense-unlinked')
+        ?.textContent?.trim(),
+    ).toBe('—');
+  });
+
   it('直接展示已审核的检查项和未审核状态', async () => {
     mocks.page.mockResolvedValue({
       list: [entry(), entry('expense-b')],
