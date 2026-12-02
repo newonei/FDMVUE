@@ -662,6 +662,24 @@ describe('contractDetail workboard integration', () => {
     expect(mocks.reviewSubmit).not.toHaveBeenCalled();
   });
 
+  it('opens the purchase request from a contract that is still in approval', async () => {
+    const { host, props } = await mountDetail();
+    props.contract = {
+      ...contract(),
+      status: 'DRAFT',
+      approvalStage: 'DINGTALK',
+      allowedActions: ['CREATE_REQUEST', 'WITHDRAW_CONTRACT_APPROVAL'],
+    };
+    await nextTick();
+    button(host, '采购申请单').click();
+    await nextTick();
+    const dialog = host.querySelector<HTMLElement>(
+      '[data-action="CREATE_REQUEST"]',
+    );
+    expect(dialog?.dataset.contract).toBe('contract-1');
+    expect(dialog?.dataset.locked).toBe('true');
+  });
+
   it.each([
     ['登记回款', 'receipts', 'CREATE_RECEIPT'],
     // 「下属单据新建」（金智式）里的同一批办理

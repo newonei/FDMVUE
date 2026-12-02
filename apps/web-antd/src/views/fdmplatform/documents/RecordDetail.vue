@@ -142,14 +142,14 @@ const childOpen = computed(
     !!convertTo.value ||
     !!convertedOrder.value,
 );
-/** 申请没取消、合同允许时才能转单 */
+/** 采购申请转单需要合同已经生效。 */
 const canConvert = computed(
   () =>
     props.kind === 'requests' &&
     !!record.value &&
     record.value.status !== 'CANCELLED' &&
     !!contract.value &&
-    !['CANCELLED', 'CLOSED'].includes(String(contract.value.status)),
+    ['CONFIRMED', 'EXECUTING'].includes(contract.value.status),
 );
 const canConvertOrder = computed(
   () =>

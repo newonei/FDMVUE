@@ -54,6 +54,26 @@ describe('contractQuickActionReason', () => {
     ).toBeUndefined();
   });
 
+  it('allows an authorized purchase request while approval is pending', () => {
+    const pending = {
+      ...contract,
+      status: 'DRAFT',
+      approvalStage: 'DINGTALK',
+    } as const;
+    expect(
+      contractQuickActionReason(pending, 'CREATE_REQUEST'),
+    ).toBeUndefined();
+    expect(contractQuickActionReason(pending, 'CREATE_PURCHASE_ORDER')).toMatch(
+      /先完成订单生效/,
+    );
+    expect(
+      contractQuickActionReason(
+        { ...pending, allowedActions: [] },
+        'CREATE_REQUEST',
+      ),
+    ).toMatch(/权限/);
+  });
+
   it('blocks receipts and invoices while any line is still unpriced', () => {
     for (const unitPrice of [null, undefined, '']) {
       for (const action of ['CREATE_RECEIPT', 'CREATE_INVOICE']) {

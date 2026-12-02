@@ -269,6 +269,33 @@ afterEach(() => {
 });
 
 describe('related document creation inside the source detail', () => {
+  it('显示审批中的采购申请，合同生效后才提供转单入口', async () => {
+    const contract = contractFixture();
+    const request = contract.requests![0]!;
+    (request.items as BusinessRecord[])[0]!.availableQuantity = 20;
+    mocks.contract.mockResolvedValue({
+      ...contract,
+      status: 'DRAFT',
+      approvalStage: 'DINGTALK',
+      allowedActions: ['CREATE_REQUEST'],
+    });
+    const view = await mount();
+    view.props.kind = 'requests';
+    view.props.row = {
+      ...view.props.row,
+      id: String(request.id),
+      record: request,
+    };
+    await settle();
+    expect(view.host.querySelector('[data-request-lines]')).toBeTruthy();
+    expect(view.host.textContent).not.toContain('转成采购单');
+
+    mocks.contract.mockResolvedValue(contract);
+    button(view.host, '刷新当前单据').click();
+    await settle();
+    expect(button(view.host, '转成采购单')).toBeDefined();
+  });
+
   it('已全部占用的采购申请不再提供转单按钮，刷新后按最新余额恢复', async () => {
     const contract = contractFixture();
     const request = contract.requests![0]!;

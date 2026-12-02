@@ -25,7 +25,8 @@ export function contractQuickActionReason(
       'STOCK_SHIP',
       'UPDATE_PRODUCTION',
     ].includes(action) &&
-    !['CONFIRMED', 'EXECUTING'].includes(contract.status)
+    !['CONFIRMED', 'EXECUTING'].includes(contract.status) &&
+    !(action === 'CREATE_REQUEST' && contract.approvalStage === 'DINGTALK')
   )
     return '请先完成订单生效，再开展采购、生产或发货';
   if (

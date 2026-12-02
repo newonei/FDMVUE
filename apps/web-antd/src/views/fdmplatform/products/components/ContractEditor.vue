@@ -20,6 +20,7 @@ import { ArrowDown, ArrowUp, GripVertical } from '@vben/icons';
 
 import {
   Alert,
+  AutoComplete,
   Button,
   Card,
   Checkbox,
@@ -239,6 +240,11 @@ const savedAttachmentColumns = [
 const draftFiles = ref<File[]>([]);
 const lineFiles = ref<Record<string, File[]>>({});
 const filePurposes = ref(new Map<File, string>());
+const chargeNameOptions = [
+  { value: '运费' },
+  { value: '模具费' },
+  { value: '税费' },
+];
 const charges = ref<SalesCharge[]>([]);
 const historicalCharges = computed(() =>
   historicalAdditionalAmount(props.contract),
@@ -1746,11 +1752,16 @@ async function save(activate = false) {
           :key="index"
           style="display: flex; margin-bottom: 8px"
         >
-          <Input
+          <AutoComplete
             v-model:value="charge.name"
-            placeholder="费用名称，例如运费、模具费"
-            :maxlength="100"
-          />
+            :options="chargeNameOptions"
+            :default-active-first-option="false"
+            class="w-48"
+            placeholder="选择或输入费用名称"
+            show-arrow
+          >
+            <input aria-label="费用名称" maxlength="100" />
+          </AutoComplete>
           <InputNumber
             v-model:value="charge.amount"
             string-mode
