@@ -24,6 +24,7 @@ import ContractDetail from './ContractDetail.vue';
 const mocks = vi.hoisted(() => ({
   activate: vi.fn(),
   attachments: vi.fn(),
+  relatedDocs: vi.fn(),
   summary: vi.fn(),
   customs: vi.fn(),
   launch: undefined as undefined | WorkboardLaunch,
@@ -60,6 +61,9 @@ vi.mock('./contract-progress', () => ({
   contractItemProgress: () => [],
   contractRelatedStages: () => [],
   contractItemPipeline: () => [],
+}));
+vi.mock('./contract-related-docs', () => ({
+  loadContractRelatedDocs: mocks.relatedDocs,
 }));
 vi.mock('./ContractWorkboard.vue', () => ({
   default: defineComponent({
@@ -223,7 +227,13 @@ vi.mock('../finance/procurement/components/FinanceDocument.vue', () => ({
   default: defineComponent({ render: () => null }),
 }));
 vi.mock('./ContractFilesPanel.vue', () => ({
-  default: defineComponent({ render: () => null }),
+  default: defineComponent({
+    emits: ['refresh'],
+    setup:
+      (_, { emit }) =>
+      () =>
+        h('button', { onClick: () => emit('refresh') }, '刷新测试附件'),
+  }),
 }));
 vi.mock('./LineTable.vue', () => ({
   default: defineComponent({ render: () => null }),
@@ -339,6 +349,7 @@ vi.mock('ant-design-vue', () => {
     }),
     Descriptions: Object.assign(block, { Item: block }),
     Space: block,
+    Table: block,
     Tabs: block,
     Tooltip: block,
     Tag: defineComponent({
@@ -529,6 +540,7 @@ beforeEach(() => {
   mocks.saved = { ...contract(), version: 2 };
   mocks.activate.mockResolvedValue({ ...contract(), version: 2 });
   mocks.attachments.mockResolvedValue({ items: [] });
+  mocks.relatedDocs.mockResolvedValue([]);
   mocks.summary.mockResolvedValue({});
   mocks.customs.mockResolvedValue({ completed: 0, total: 0 });
 });
@@ -537,6 +549,44 @@ afterEach(() => {
 });
 
 describe('contractDetail workboard integration', () => {
+  it('places attachments and priority documents after the timeline and refreshes the attachment count', async () => {
+    mocks.relatedDocs.mockResolvedValue(
+      (['requests', 'tasks', 'orders', 'receipts'] as const).map((kind) => ({
+        key: kind,
+        kind,
+        title: documentDefinitions[kind].title,
+        total: 1,
+        columns: [],
+        rows: [],
+      })),
+    );
+    const { host } = await mountDetail();
+    const tabs = () =>
+      [...host.querySelectorAll<HTMLElement>('[data-tab]')].map(
+        (entry) => entry.dataset.tab,
+      );
+    expect(tabs().slice(0, 5)).toEqual([
+      '时间线 (1)',
+      '合同附件',
+      '采购单 1',
+      '采购申请 1',
+      '回款记录 1',
+    ]);
+
+    mocks.attachments.mockResolvedValueOnce({
+      items: [
+        { group: 'CONTRACT', superseded: false },
+        { group: 'PURCHASE', superseded: false },
+        { group: 'CUSTOMS', superseded: true },
+      ],
+    });
+    button(host, '刷新测试附件').click();
+    await vi.waitFor(() => expect(tabs()[1]).toBe('合同附件 (2)'));
+
+    button(host, '刷新测试附件').click();
+    await vi.waitFor(() => expect(tabs()[1]).toBe('合同附件'));
+  });
+
   it('refreshes the existing contract after a company correction and keeps its editor open', async () => {
     const { host, props, updated } = await mountDetail();
     props.contract = {

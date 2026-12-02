@@ -73,7 +73,7 @@ const emit = defineEmits<{
 const keyword = defineModel<string>('keyword', { required: true });
 const active = defineModel<string>('active');
 const productStage = defineModel<string>('productStage');
-const expandedColumns = ref(false);
+const expandedColumns = ref(true);
 const expandedProductId = ref<string>();
 const expandedRowKeys = computed(() =>
   expandedProductId.value ? [expandedProductId.value] : [],

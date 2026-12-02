@@ -32,6 +32,7 @@ function plan(overrides: Partial<Api.Preview> = {}): Api.Preview {
     orderCount: 1,
     itemCount: 1,
     taskCount: 4,
+    replenishmentQuantity: 12,
     shortage: {
       orderQuantity: 120,
       fulfilledGoodQuantity: 100,
@@ -42,6 +43,10 @@ function plan(overrides: Partial<Api.Preview> = {}): Api.Preview {
     stockCandidates: batches,
     stockCoverage: [{ itemId, covered: 12, remainingFromStart: 0 }],
     suggestedStockSelections: selected,
+    workers: [
+      { userId: 21, nickname: '开片班组', posts: ['SLICE'] },
+      { userId: 22, nickname: '包装班组', posts: ['PACK'] },
+    ],
     rows: [
       { ...baseRow, rowKey: '20-slice', process: 'SLICE', quantity: 4, unit: '片',
         inputs: [{ stage: 'BOARD', name: '发泡板材', quantity: 1, unit: '张', plannedStockId: 91, plannedBatchNo: '板材批次甲' }] },
@@ -75,11 +80,15 @@ async function click(text: string) {
   await flush();
 }
 
-async function replaceQuantity(stockId: number, value: string) {
-  const field = document.querySelector<HTMLInputElement>(`#shortage-stock-${stockId}`)!;
+async function replaceInput(selector: string, value: string) {
+  const field = document.querySelector<HTMLInputElement>(selector)!;
   field.value = value;
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await flush();
+}
+
+function replaceQuantity(stockId: number, value: string) {
+  return replaceInput(`#shortage-stock-${stockId}`, value);
 }
 
 async function mount() {
@@ -110,24 +119,28 @@ describe('order-line shortage dispatch', () => {
     vi.restoreAllMocks();
   });
 
-  it('loads the recommended sheets and boards, previews the order route, and releases the same plan once', async () => {
-    api.preview.mockResolvedValueOnce(plan({ canRelease: false, rows: [], taskCount: 0 })).mockResolvedValueOnce(plan());
+  it('automatically previews the recommended stock and releases the same plan once', async () => {
+    api.preview.mockResolvedValueOnce(plan({
+      protectedStock: [{ itemCode: 'CUT-4284C', quantity: 35, stage: 'CUT' }],
+    }));
     api.release.mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce({ scheduleId: 9, tasks: 4, warnings: [] });
     const released = await mount();
 
-    expect(api.preview).toHaveBeenCalledExactlyOnceWith([orderId], [], itemId);
+    expect(api.preview).toHaveBeenCalledExactlyOnceWith([orderId], [], itemId, expect.objectContaining({
+      autoReplenish: true, useSuggestedStock: true,
+    }));
     const summary = document.querySelector('[aria-label="订单良品缺口"]')!;
     expect(summary.textContent).toContain('双色瑜伽垫');
-    expect(summary.textContent).toContain('本次良品缺口12 条');
+    expect(summary.textContent).toContain('良品净缺口12 条');
+    expect(document.body.textContent).toContain('原任务仍有预留库存');
+    expect(document.body.textContent).toMatch(/CUT-4284C.*35 片/s);
     const stock = document.querySelector('[aria-labelledby="shortage-stock-heading"]')!;
-    expect(stock.textContent!.indexOf('优先选用匹配片材')).toBeLessThan(stock.textContent!.indexOf('片材不足时选用板材'));
+    expect(stock.textContent!.indexOf('匹配片材')).toBeLessThan(stock.textContent!.indexOf('匹配板材'));
     expect(document.querySelector<HTMLInputElement>('#shortage-stock-81')?.value).toBe('4');
     expect(document.querySelector<HTMLInputElement>('#shortage-stock-91')?.value).toBe('1');
-    expect(button('确认下发').disabled).toBe(true);
+    expect(button('确认下发').disabled).toBe(false);
     expect(api.release).not.toHaveBeenCalled();
 
-    await click('预览工序');
-    expect(api.preview).toHaveBeenLastCalledWith([orderId], selected, itemId);
     const sequence = [...document.querySelectorAll('[aria-label="补产工序清单"] > li')].map((row) => row.textContent);
     expect(sequence).toEqual([
       expect.stringContaining('开片'),
@@ -143,7 +156,8 @@ describe('order-line shortage dispatch', () => {
     confirm.click();
     await flush();
     expect(api.release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      productionOrderIds: [orderId], shortageItemId: itemId, stockSelections: selected, previewKey: 'shortage-plan-key',
+      productionOrderIds: [orderId], shortageItemId: itemId, stockSelections: [], previewKey: 'shortage-plan-key',
+      autoReplenish: true, useSuggestedStock: true,
       requestId: expect.any(String),
     }));
     expect(document.body.textContent).toContain('沿用本次提交编号');
@@ -154,28 +168,43 @@ describe('order-line shortage dispatch', () => {
     expect(released).toHaveBeenCalledExactlyOnceWith(9);
   });
 
-  it('requires a new preview after changing selected batches and blocks an uncovered shortage', async () => {
+  it('repreviews edited stock, can mix stock and foaming, and can restore automatic stock', async () => {
     api.preview
-      .mockResolvedValueOnce(plan({ canRelease: false }))
       .mockResolvedValueOnce(plan())
       .mockResolvedValueOnce(plan({
-        canRelease: false, errors: ['所选批次不足以覆盖良品缺口'],
         stockCoverage: [{ itemId, covered: 4, remainingFromStart: 8 }],
-      }));
+      }))
+      .mockResolvedValueOnce(plan({
+        canRelease: false, errors: ['配方用料不足'],
+        stockCoverage: [{ itemId, covered: 0, remainingFromStart: 12 }],
+      }))
+      .mockResolvedValueOnce(plan());
     await mount();
-    await click('预览工序');
     expect(button('确认下发').disabled).toBe(false);
     await replaceQuantity(91, '0');
-    expect(document.querySelector('#shortage-preview-heading')).toBeNull();
+    expect(document.body.textContent).toContain('方案已调整，请重新预览');
     expect(button('确认下发').disabled).toBe(true);
-    await click('预览工序');
-    expect(api.preview).toHaveBeenLastCalledWith([orderId], [selected[0]], itemId);
-    expect(document.body.textContent).toContain('尚缺 8 条');
+    await click('重新预览');
+    expect(api.preview).toHaveBeenLastCalledWith([orderId], [selected[0]], itemId, expect.objectContaining({
+      autoReplenish: true, useSuggestedStock: false,
+    }));
+    expect(document.body.textContent).toContain('库存已配齐 4 条');
+    expect(button('确认下发').disabled).toBe(false);
+    await replaceQuantity(81, '0');
+    expect(button('重新预览').disabled).toBe(false);
+    await click('重新预览');
+    expect(api.preview).toHaveBeenLastCalledWith([orderId], [], itemId, expect.objectContaining({
+      autoReplenish: true, useSuggestedStock: false,
+    }));
+    expect(document.body.textContent).toContain('配方用料不足');
     expect(button('确认下发').disabled).toBe(true);
     await click('确认下发');
     expect(api.release).not.toHaveBeenCalled();
-    await replaceQuantity(81, '0');
-    expect(button('预览工序').disabled).toBe(true);
+    await click('恢复自动选料');
+    expect(api.preview).toHaveBeenLastCalledWith([orderId], [], itemId, expect.objectContaining({
+      autoReplenish: true, useSuggestedStock: true,
+    }));
+    expect(button('确认下发').disabled).toBe(false);
   });
 
   it('previews and releases a separate foaming route when no matching stock exists', async () => {
@@ -195,14 +224,10 @@ describe('order-line shortage dispatch', () => {
     api.release.mockResolvedValue({ scheduleId: 9, tasks: 3, warnings: [] });
     const released = await mount();
 
-    expect(document.body.textContent).toContain('暂无匹配的板材和片材');
-    expect(button('预览工序').disabled).toBe(false);
-    expect(button('确认下发').disabled).toBe(true);
-    await click('预览工序');
-
-    expect(api.preview).toHaveBeenCalledTimes(2);
-    expect(api.preview).toHaveBeenLastCalledWith([orderId], [], itemId);
-    expect(document.body.textContent).toContain('从发泡补产 12 条');
+    expect(api.preview).toHaveBeenCalledExactlyOnceWith([orderId], [], itemId, expect.objectContaining({
+      autoReplenish: true, useSuggestedStock: true,
+    }));
+    expect(button('确认下发').disabled).toBe(false);
     const sequence = [...document.querySelectorAll('[aria-label="补产工序清单"] > li')].map((row) => row.textContent);
     expect(sequence).toEqual([
       expect.stringContaining('发泡'),
@@ -216,8 +241,64 @@ describe('order-line shortage dispatch', () => {
     await click('确认下发');
     expect(api.release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       productionOrderIds: [orderId], shortageItemId: itemId, stockSelections: [], previewKey: 'shortage-plan-key',
+      autoReplenish: true, useSuggestedStock: true,
     }));
     expect(released).toHaveBeenCalledExactlyOnceWith(9);
+  });
+
+  it('requires a fresh preview after adjusting a task, then submits the same date, worker and note', async () => {
+    const current = plan();
+    const edit = { rowKey: '20-slice', workDate: '2026-12-03', workerIds: [21], note: '反面到料后开工' };
+    api.preview.mockResolvedValueOnce(current).mockResolvedValueOnce(plan({
+      previewKey: 'adjusted',
+      rows: [{ ...current.rows[0]!, ...edit, workerNames: ['开片班组'] }, ...current.rows.slice(1)],
+    }));
+    api.release.mockResolvedValue({ scheduleId: 9, tasks: 4, warnings: [] });
+    await mount();
+
+    const date = document.querySelector<HTMLInputElement>('[aria-label="20-slice 计划日期"]')!;
+    date.closest('details')!.open = true;
+    await replaceInput('[aria-label="20-slice 计划日期"]', '2026-12-03');
+    await replaceInput('[aria-label="20-slice 任务备注"]', '反面到料后开工');
+    document.querySelector('[aria-label="20-slice 负责人"]')!.closest('.ant-select')!.querySelector('.ant-select-selector')!
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await flush();
+    const options = [...document.querySelectorAll<HTMLElement>('.ant-select-item-option')];
+    expect(options.map((option) => option.title)).toEqual(['开片班组']);
+    options[0]!.click();
+    await flush();
+    expect(button('确认下发').disabled).toBe(true);
+    await click('重新预览');
+    expect(api.preview).toHaveBeenLastCalledWith([orderId], [], itemId, expect.objectContaining({
+      taskAdjustments: [edit],
+    }));
+    expect(document.querySelector('[aria-label="补产工序清单"]')?.textContent).toContain('2026-12-03');
+    await click('确认下发');
+    expect(api.release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      previewKey: 'adjusted', taskAdjustments: [edit],
+    }));
+  });
+
+  it('removes obsolete task overrides when the replenishment quantity changes the generated stages', async () => {
+    const current = plan();
+    api.preview.mockResolvedValueOnce(current).mockResolvedValueOnce(plan({
+      previewKey: 'split-quantity',
+      replenishmentQuantity: 4,
+      rows: current.rows.slice(2),
+    }));
+    await mount();
+    await replaceInput('[aria-label="20-slice 任务备注"]', '先开片');
+    await replaceInput('#shortage-replenishment-quantity', '4');
+
+    expect(button('确认下发').disabled).toBe(true);
+    await click('重新预览');
+    expect(api.preview).toHaveBeenLastCalledWith([orderId], [], itemId, expect.objectContaining({
+      replenishmentQuantity: 4, taskAdjustments: [],
+    }));
+    expect(api.preview).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain('不再需要的工序调整');
+    expect(document.body.textContent).toContain('本次补产 4 条');
+    expect(button('确认下发').disabled).toBe(false);
   });
 
   it('shows a completed shortage using the latest server quantity', async () => {
@@ -228,7 +309,7 @@ describe('order-line shortage dispatch', () => {
       shortage: { ...current.shortage!, netGoodShortage: 0 },
     }));
     await mount();
-    expect(document.body.textContent).toContain('这条明细已无需要补派工的良品缺口');
+    expect(document.body.textContent).toContain('这条明细已无需要补单的良品缺口');
     expect(document.querySelector('#shortage-stock-heading')).toBeNull();
     expect(api.release).not.toHaveBeenCalled();
   });

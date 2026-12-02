@@ -770,6 +770,10 @@ export namespace FdmgongchangOrderSplitApi {
     processLabel?: null | string;
     sequence?: null | number;
     dueDate?: null | string;
+    workDate?: null | string;
+    workerIds?: number[];
+    workerNames?: string[];
+    note?: null | string;
     side?: 'BACK' | 'BOTH' | 'FRONT' | null;
     quantity?: null | number | string;
     unit?: null | string;
@@ -807,13 +811,39 @@ export namespace FdmgongchangOrderSplitApi {
     stockCandidates?: StockCandidate[];
     stockCoverage?: StockCoverage[];
     stockPlan?: StockPlan[];
+    protectedStock?: Array<{
+      itemCode: string;
+      quantity: number | string;
+      stage: string;
+    }>;
     shortage?: Shortage;
+    replenishmentQuantity?: number | string;
+    workers?: Array<{
+      nickname: string;
+      posts: string[];
+      team?: null | string;
+      userId: number;
+    }>;
     suggestedStockSelections?: StockSelection[];
     warnings: string[];
     errors: string[];
   }
 
-  export interface ReleaseRequest {
+  export interface TaskAdjustment {
+    rowKey: string;
+    workDate?: string;
+    workerIds?: number[];
+    note?: string;
+  }
+
+  export interface ReplenishmentOptions {
+    autoReplenish?: boolean;
+    useSuggestedStock?: boolean;
+    replenishmentQuantity?: number;
+    taskAdjustments?: TaskAdjustment[];
+  }
+
+  export interface ReleaseRequest extends ReplenishmentOptions {
     productionOrderIds: number[];
     previewKey: string;
     /** 同一预览确认失败后重试保持此值，避免重复创建任务。 */
@@ -829,10 +859,11 @@ export function previewOrderSplit(
   productionOrderIds: number[],
   stockSelections?: FdmgongchangOrderSplitApi.StockSelection[],
   shortageItemId?: number,
+  options?: FdmgongchangOrderSplitApi.ReplenishmentOptions,
 ) {
   return requestClient.post<FdmgongchangOrderSplitApi.Preview>(
     '/fdmgongchang/schedule/order-split/preview',
-    { productionOrderIds, shortageItemId, stockSelections },
+    { productionOrderIds, shortageItemId, stockSelections, ...options },
     headers(),
   );
 }

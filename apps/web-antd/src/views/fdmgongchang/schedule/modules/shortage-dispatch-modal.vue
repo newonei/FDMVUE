@@ -5,7 +5,7 @@ import type { FdmgongchangOrderSplitApi as Api } from '#/api/fdmgongchang/schedu
 
 import { computed, nextTick, ref, watch } from 'vue';
 
-import { Alert, Button, InputNumber, message, Spin, Tag } from 'ant-design-vue';
+import { Alert, Button, Input, InputNumber, message, Select, Spin, Tag } from 'ant-design-vue';
 
 import { previewOrderSplit, releaseOrderSplit } from '#/api/fdmgongchang/schedule';
 import { newIdempotencyKey } from '#/api/fdmplatform';
@@ -13,16 +13,21 @@ import { newIdempotencyKey } from '#/api/fdmplatform';
 import { num } from '../../production-order/shared';
 import { businessError } from '../../shared/business-error';
 import FactoryDialog from '../../shared/factory-dialog.vue';
-import { materialText, PROCESS_LABELS } from '../../shared/schedule';
+import { materialText, PROCESS_LABELS, TASK_STAGE_LABELS } from '../../shared/schedule';
 import { formatQty } from '../../stage-stock/model';
 
 const props = defineProps<{ factoryId?: null | number; seed: ShortageDispatchSeed }>();
 const emit = defineEmits<{ released: [id: number] }>();
 const open = defineModel<boolean>('open', { required: true });
 
-const catalog = ref<Api.Preview>();
 const preview = ref<Api.Preview>();
 const picks = ref<Record<number, number>>({});
+const useSuggestedStock = ref(true);
+const replenishmentQuantity = ref<number>();
+const taskAdjustments = ref<Record<string, Api.TaskAdjustment>>({});
+const inputsChanged = ref(false);
+const stale = ref(false);
+const adjustmentNotice = ref('');
 const previewHeading = ref<HTMLElement>();
 const loading = ref(false);
 const previewing = ref(false);
@@ -33,67 +38,111 @@ const releaseError = ref('');
 const releaseRequest = ref<Api.ReleaseRequest>();
 let version = 0;
 
-const shortage = computed(() => catalog.value?.shortage);
+const shortage = computed(() => preview.value?.shortage);
 const hasShortage = computed(() => num(shortage.value?.netGoodShortage) > 0);
-const line = computed(() => catalog.value?.rows.find((row) => row.itemId === props.seed.itemId));
+const line = computed(() => preview.value?.rows.find((row) => row.itemId === props.seed.itemId));
 const productName = computed(() => line.value?.productName || props.seed.productName || `订单明细 #${props.seed.itemId}`);
 const productCode = computed(() => line.value?.productCode || props.seed.productCode);
 const unit = computed(() => line.value?.orderUnit || props.seed.unit || '成品');
-const candidates = computed(() => (catalog.value?.stockCandidates ?? []).filter((stock) =>
-  stock.itemId === props.seed.itemId && !stock.deliverable && ['BOARD', 'CUT', 'SHEET'].includes(stock.stage)));
+const candidates = computed(() => (preview.value?.stockCandidates ?? []).filter((stock) =>
+  stock.itemId === props.seed.itemId && !stock.deliverable));
 const groups = computed(() => [
   {
-    title: '优先选用匹配片材',
-    candidates: candidates.value.filter((stock) => stock.stage === 'CUT' || stock.stage === 'SHEET')
-      .toSorted((a, b) => Number(b.stage === 'CUT') - Number(a.stage === 'CUT')),
-    empty: '暂无可用的匹配片材。',
+    title: '可接做的半成品',
+    candidates: candidates.value.filter((stock) => !['BOARD', 'CUT', 'SHEET'].includes(stock.stage)),
   },
   {
-    title: '片材不足时选用板材',
-    candidates: candidates.value.filter((stock) => stock.stage === 'BOARD'),
-    empty: '暂无可用的匹配板材。',
+    title: '匹配片材',
+    candidates: candidates.value.filter((stock) => stock.stage === 'CUT' || stock.stage === 'SHEET')
+      .toSorted((a, b) => Number(b.stage === 'CUT') - Number(a.stage === 'CUT')),
   },
-]);
+  {
+    title: '匹配板材',
+    candidates: candidates.value.filter((stock) => stock.stage === 'BOARD'),
+  },
+].filter((group) => group.candidates.length > 0));
 const busy = computed(() => loading.value || previewing.value || submitting.value);
 const selection = computed<Api.StockSelection[]>(() => Object.entries(picks.value)
   .filter(([, quantity]) => quantity !== 0)
   .map(([id, quantity]) => ({ itemId: props.seed.itemId, stockId: Number(id), quantity })));
-const invalidStock = computed(() => selection.value.some(({ stockId, quantity }) => {
+const invalidStock = computed(() => !useSuggestedStock.value && selection.value.some(({ stockId, quantity }) => {
   const batch = candidates.value.find((stock) => stock.stockId === stockId);
   const count = Number(quantity);
   return !batch || !Number.isInteger(count) || count <= 0 || count > num(batch.available);
 }));
-const canPreview = computed(() => !busy.value && hasShortage.value && !invalidStock.value
-  && (selection.value.length > 0 || candidates.value.length === 0));
-const canRelease = computed(() => !busy.value && !invalidStock.value && !!preview.value?.canRelease
+const invalidQuantity = computed(() => replenishmentQuantity.value !== undefined
+  && (!Number.isInteger(replenishmentQuantity.value) || replenishmentQuantity.value <= 0
+    || replenishmentQuantity.value > num(shortage.value?.netGoodShortage)));
+const canPreview = computed(() => !busy.value && hasShortage.value && !invalidStock.value && !invalidQuantity.value);
+const canRelease = computed(() => !busy.value && !stale.value && !invalidStock.value && !invalidQuantity.value && !!preview.value?.canRelease
   && preview.value.taskCount > 0 && preview.value.errors.length === 0 && !!releaseRequest.value
   && !preview.value.rows.some((row) => row.status === 'BLOCKED'));
 const coverage = computed(() => preview.value?.stockCoverage?.find((stock) => stock.itemId === props.seed.itemId));
 const sideLabels = { BACK: '反面层', BOTH: '正反两面', FRONT: '正面层' };
+const stageUnits: Record<string, string> = { BOARD: '张', CUT: '片', EMBOSSED: '片', LAMINATED: '片', SHEET: '片' };
 
 function processLabel(process: string) {
   return PROCESS_LABELS[process] || process;
 }
 
-function changeSelection() {
-  preview.value = undefined;
+function invalidatePlan(planningInputs = false) {
+  stale.value = true;
+  if (planningInputs) inputsChanged.value = true;
   previewError.value = '';
   releaseError.value = '';
   releaseRequest.value = undefined;
 }
 
-function applySuggestions() {
-  picks.value = Object.fromEntries((catalog.value?.suggestedStockSelections ?? [])
+function showSuggestions(result: Api.Preview) {
+  picks.value = Object.fromEntries((result.suggestedStockSelections ?? [])
     .filter((suggestion) => suggestion.itemId === props.seed.itemId)
     .map(({ stockId, quantity }) => [stockId, num(quantity)]));
-  changeSelection();
+}
+
+function applySuggestions() {
+  useSuggestedStock.value = true;
+  invalidatePlan(true);
+  void prepare();
 }
 
 function changeQuantity(stockId: number, quantity: null | number | string) {
   const count = quantity === null ? 0 : Number(quantity);
   if ((picks.value[stockId] ?? 0) === count) return;
   picks.value = { ...picks.value, [stockId]: count };
-  changeSelection();
+  useSuggestedStock.value = false;
+  invalidatePlan(true);
+}
+
+function changeReplenishmentQuantity(value: null | number | string) {
+  replenishmentQuantity.value = value === null ? undefined : Number(value);
+  invalidatePlan(true);
+}
+
+function taskDraft(row: Api.Row): Api.TaskAdjustment {
+  return taskAdjustments.value[row.rowKey] ?? {
+    rowKey: row.rowKey,
+    workDate: row.workDate ?? undefined,
+    workerIds: row.workerIds ?? [],
+    note: row.note ?? undefined,
+  };
+}
+
+function updateTask(row: Api.Row, change: Partial<Omit<Api.TaskAdjustment, 'rowKey'>>) {
+  taskAdjustments.value[row.rowKey] = { ...taskDraft(row), ...change };
+  invalidatePlan();
+}
+
+function workerOptions(process: Api.Row['process']) {
+  return (preview.value?.workers ?? []).filter((worker) => process && worker.posts.includes(process))
+    .map((worker) => ({ value: worker.userId, label: [worker.nickname, worker.team].filter(Boolean).join(' · ') }));
+}
+
+function workerSummary(row: Api.Row) {
+  const draft = taskAdjustments.value[row.rowKey];
+  if (!draft) return row.workerNames?.join('、') || '任务大厅';
+  const ids = draft.workerIds ?? [];
+  return (preview.value?.workers ?? []).filter((worker) => ids.includes(worker.userId))
+    .map((worker) => worker.nickname).join('、') || '任务大厅';
 }
 
 async function load() {
@@ -101,17 +150,19 @@ async function load() {
   loading.value = true;
   previewing.value = false;
   submitting.value = false;
-  catalog.value = undefined;
+  preview.value = undefined;
   picks.value = {};
+  useSuggestedStock.value = true;
+  replenishmentQuantity.value = undefined;
+  taskAdjustments.value = {};
+  inputsChanged.value = false;
+  adjustmentNotice.value = '';
   loadError.value = '';
-  changeSelection();
+  invalidatePlan();
   try {
-    const result = await previewOrderSplit([props.seed.orderId], [], props.seed.itemId);
-    if (current !== version || !open.value) return;
-    catalog.value = result;
-    applySuggestions();
+    await requestPlan(current);
   } catch {
-    if (current === version) loadError.value = '补派工资料加载失败，请重试。';
+    if (current === version) loadError.value = '补单预览加载失败，请重试。';
   } finally {
     if (current === version) loading.value = false;
   }
@@ -122,34 +173,63 @@ watch([open, () => props.factoryId, () => props.seed.orderId, () => props.seed.i
   else ++version;
 }, { immediate: true });
 
+async function requestPlan(current: number) {
+  const productionOrderIds = [props.seed.orderId];
+  const shortageItemId = props.seed.itemId;
+  const stockSelections = useSuggestedStock.value ? [] : selection.value;
+  const requestedAdjustments = Object.values(taskAdjustments.value);
+  const adjustAfterPlanning = inputsChanged.value && requestedAdjustments.length > 0;
+  let options: Api.ReplenishmentOptions = {
+    autoReplenish: true,
+    useSuggestedStock: useSuggestedStock.value,
+    replenishmentQuantity: replenishmentQuantity.value,
+    taskAdjustments: adjustAfterPlanning ? [] : requestedAdjustments,
+  };
+  const fetchPlan = (requestOptions: Api.ReplenishmentOptions) =>
+    previewOrderSplit(productionOrderIds, stockSelections, shortageItemId, requestOptions);
+  let result = await fetchPlan(options);
+  if (current !== version || !open.value) return;
+  if (adjustAfterPlanning) {
+    const rowKeys = new Set(result.rows.filter((row) => row.status === 'READY').map((row) => row.rowKey));
+    const retained = requestedAdjustments.filter((edit) => rowKeys.has(edit.rowKey));
+    if (retained.length > 0) {
+      options = { ...options, taskAdjustments: retained };
+      result = await fetchPlan(options);
+      if (current !== version || !open.value) return;
+    }
+    taskAdjustments.value = Object.fromEntries(retained.map((edit) => [edit.rowKey, edit]));
+    adjustmentNotice.value = retained.length === requestedAdjustments.length
+      ? ''
+      : '工序方案已变更，已取消原方案中不再需要的工序调整。';
+  }
+  preview.value = result;
+  if (useSuggestedStock.value) showSuggestions(result);
+  stale.value = false;
+  inputsChanged.value = false;
+  releaseRequest.value = {
+    productionOrderIds,
+    shortageItemId,
+    stockSelections,
+    ...options,
+    previewKey: result.previewKey,
+    requestId: newIdempotencyKey(),
+  };
+}
+
 async function prepare() {
   if (!canPreview.value) return;
   const current = ++version;
-  const productionOrderIds = [props.seed.orderId];
-  const shortageItemId = props.seed.itemId;
-  const stockSelections = selection.value;
-  changeSelection();
+  invalidatePlan();
   previewing.value = true;
   try {
-    const result = await previewOrderSplit(productionOrderIds, stockSelections, shortageItemId);
+    await requestPlan(current);
     if (current !== version || !open.value) return;
-    catalog.value = result;
-    preview.value = result;
-    releaseRequest.value = {
-      productionOrderIds,
-      shortageItemId,
-      stockSelections,
-      previewKey: result.previewKey,
-      requestId: newIdempotencyKey(),
-    };
     await nextTick();
     previewHeading.value?.focus({ preventScroll: true });
     previewHeading.value?.scrollIntoView?.({ block: 'nearest' });
   } catch {
     if (current === version) {
-      previewError.value = stockSelections.length > 0
-        ? '工序预览加载失败，当前批次选择已保留，请重试。'
-        : '工序预览加载失败，请重试。';
+      previewError.value = '工序预览加载失败，当前调整已保留，请重试。';
     }
   } finally {
     if (current === version) previewing.value = false;
@@ -172,7 +252,7 @@ async function release() {
     if (current !== version) return;
     const { code, msg } = businessError(error);
     if (code >= 1_000_000_000 || /预览过期|重新预览/.test(msg)) {
-      changeSelection();
+      invalidatePlan();
       releaseError.value = `${msg}。请重新预览工序。`;
     } else {
       releaseError.value = '暂未收到下发结果。可再次确认，系统会沿用本次提交编号。';
@@ -187,18 +267,18 @@ async function release() {
   <FactoryDialog
     v-model:open="open"
     :busy="submitting"
-    :title="`补派工 · ${seed.orderNo}`"
+    :title="`一键补单 · ${seed.orderNo}`"
     :width="1360"
     :z-index="2100"
   >
-    <div aria-label="补派工表单" class="space-y-5">
+    <div aria-label="一键补单表单" class="space-y-5">
       <div v-if="loading" class="flex items-center gap-3 py-6" role="status">
         <Spin size="small" /> 正在核算良品缺口和匹配库存…
       </div>
       <Alert v-else-if="loadError" :message="loadError" show-icon type="warning">
         <template #action><Button @click="load">重试</Button></template>
       </Alert>
-      <template v-else-if="catalog">
+      <template v-else-if="preview">
         <section v-if="shortage" class="rounded-lg border border-border bg-muted/30 p-4" aria-label="订单良品缺口">
           <h3 class="m-0 break-words text-base font-semibold">{{ productName }}</h3>
           <p v-if="productCode" class="mb-0 mt-1 break-words text-sm text-muted-foreground">{{ productCode }}</p>
@@ -216,37 +296,60 @@ async function release() {
               <dd class="m-0 mt-1 text-base font-semibold tabular-nums">{{ formatQty(shortage.pendingGoodQuantity) }} {{ unit }}</dd>
             </div>
             <div class="rounded-md border border-warning/30 bg-warning/10 p-2 sm:p-3">
-              <dt class="text-sm font-semibold">本次良品缺口</dt>
+              <dt class="text-sm font-semibold">良品净缺口</dt>
               <dd class="m-0 mt-1 text-base font-bold tabular-nums">{{ formatQty(shortage.netGoodShortage) }} {{ unit }}</dd>
             </div>
           </dl>
         </section>
-        <Alert v-if="shortage && !hasShortage" message="这条明细已无需要补派工的良品缺口。" show-icon type="success" />
+        <Alert v-if="shortage && !hasShortage" message="这条明细已无需要补单的良品缺口。" show-icon type="success" />
         <Alert v-else-if="!shortage" message="暂时无法核算这条订单明细的良品缺口。" show-icon type="warning">
-          <template v-if="catalog.errors.length" #description>
-            <ul class="m-0 list-disc pl-5"><li v-for="error in catalog.errors" :key="error">{{ error }}</li></ul>
+          <template v-if="preview.errors.length" #description>
+            <ul class="m-0 list-disc pl-5"><li v-for="error in preview.errors" :key="error">{{ error }}</li></ul>
           </template>
         </Alert>
         <template v-else>
-          <Alert v-if="!candidates.length" message="暂无匹配的板材和片材" show-icon type="info">
-            <template v-if="!preview" #description>
-              <span v-if="catalog.errors.length">{{ catalog.errors.join('；') }}</span>
-              <span v-else>按订单工艺从发泡开始补产，预览后确认各道工序。</span>
+          <div class="flex flex-wrap items-center gap-3">
+            <label for="shortage-replenishment-quantity" class="font-semibold">本次计划补产</label>
+            <InputNumber
+              id="shortage-replenishment-quantity"
+              aria-label="本次计划补产"
+              :disabled="busy"
+              :max="num(shortage?.netGoodShortage)"
+              :min="1"
+              :precision="0"
+              :value="replenishmentQuantity ?? num(shortage?.netGoodShortage)"
+              class="w-28"
+              @update:value="(value) => changeReplenishmentQuantity(value ?? null)"
+            />
+            <span>{{ unit }}</span>
+            <span class="text-sm text-muted-foreground">调整数量或用料后，重新计算各道工序的产出。</span>
+          </div>
+          <Alert v-if="invalidQuantity" message="计划补产数量须为正整数，且不能超过良品净缺口。" show-icon type="warning" />
+          <Alert v-if="preview.protectedStock?.length" message="原任务仍有预留库存，不计入本次可用量。" show-icon type="info">
+            <template #description>
+              <ul class="m-0 list-disc pl-5">
+                <li v-for="stock in preview.protectedStock" :key="`${stock.stage}-${stock.itemCode}`">
+                  {{ TASK_STAGE_LABELS[stock.stage] || stock.stage }} · {{ stock.itemCode }} ·
+                  {{ formatQty(stock.quantity) }} {{ stageUnits[stock.stage] || '件' }}
+                </li>
+              </ul>
             </template>
           </Alert>
-          <section v-else aria-labelledby="shortage-stock-heading" class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 id="shortage-stock-heading" class="m-0 text-base font-semibold">选择库存批次</h3>
-                <p class="mb-0 mt-1 text-sm text-muted-foreground">核对批次并填写计划用量。留空或填 0 表示本次不用。</p>
-              </div>
-              <Button v-if="catalog.suggestedStockSelections?.length" :disabled="busy" @click="applySuggestions">恢复推荐用量</Button>
+          <details v-if="candidates.length" class="rounded-lg border border-border px-4 py-3">
+            <summary id="shortage-stock-heading" class="cursor-pointer font-semibold">
+              调整库存批次
+              <span class="ml-1 text-sm font-normal text-muted-foreground">
+                {{ useSuggestedStock ? '自动选料' : '手动选料' }}
+              </span>
+            </summary>
+            <div class="my-3 flex flex-wrap items-center justify-between gap-2">
+              <p class="m-0 text-sm text-muted-foreground">核对批次并填写计划用量。留空或填 0 表示本次不用。</p>
+              <Button v-if="!useSuggestedStock" :disabled="busy || invalidQuantity" @click="applySuggestions">恢复自动选料</Button>
             </div>
-            <div class="grid items-start gap-3 lg:grid-cols-2">
+            <div class="grid items-start gap-3 lg:grid-cols-2" aria-labelledby="shortage-stock-heading">
               <section v-for="group in groups" :key="group.title" class="rounded-lg border border-border">
                 <h4 class="m-0 rounded-t-lg bg-muted/35 px-4 py-3 text-sm font-semibold">{{ group.title }}</h4>
-                <p v-if="group.candidates.length === 0" class="m-0 px-4 py-3 text-sm text-muted-foreground">{{ group.empty }}</p>
-                <ul v-else class="m-0 max-h-72 list-none divide-y divide-border overflow-auto p-0">
+                <ul class="m-0 max-h-72 list-none divide-y divide-border overflow-auto p-0">
                   <li v-for="stock in group.candidates" :key="stock.stockId" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
                     <div class="min-w-0 break-words">
                       <div class="font-medium">{{ stock.stageLabel }} · {{ stock.batchNo || stock.itemCode }}</div>
@@ -280,22 +383,21 @@ async function release() {
                 </ul>
               </section>
             </div>
-            <Alert v-if="invalidStock" message="部分批次可用量已变化，或所填数量无效。请调整用量后再预览。" show-icon type="warning">
-              <template #action><Button :disabled="busy" @click="load">刷新库存</Button></template>
-            </Alert>
-          </section>
+          </details>
+          <Alert v-if="invalidStock" message="部分批次可用量已变化，或所填数量无效。请核对用量后再预览。" show-icon type="warning">
+              <template #action><Button :disabled="busy || invalidQuantity" @click="applySuggestions">恢复自动选料</Button></template>
+          </Alert>
           <Alert v-if="previewError" :message="previewError" show-icon type="warning" />
-          <section v-if="preview" aria-labelledby="shortage-preview-heading" class="space-y-3">
+          <Alert v-if="adjustmentNotice" :message="adjustmentNotice" show-icon type="info" />
+          <section aria-labelledby="shortage-preview-heading" class="space-y-3">
             <div class="flex flex-wrap items-baseline justify-between gap-2">
               <h3 id="shortage-preview-heading" ref="previewHeading" tabindex="-1" class="m-0 text-base font-semibold">工序预览</h3>
-              <span v-if="preview.canRelease && !candidates.length" class="text-sm text-muted-foreground">
-                从发泡补产 {{ formatQty(shortage?.netGoodShortage) }} {{ unit }}
+              <span v-if="stale" role="status" class="text-sm text-warning">
+                方案已调整，请重新预览。
               </span>
               <span v-else-if="coverage" class="text-sm text-muted-foreground">
-                所选批次覆盖 {{ formatQty(coverage.covered) }} {{ unit }} ·
-                <b :class="{ 'text-warning': num(coverage.remainingFromStart) > 0 }">
-                  尚缺 {{ formatQty(coverage.remainingFromStart) }} {{ unit }}
-                </b>
+                本次补产 {{ formatQty(preview.replenishmentQuantity ?? shortage?.netGoodShortage) }} {{ unit }}
+                · 库存已配齐 {{ formatQty(coverage.covered) }} {{ unit }}
               </span>
             </div>
             <Alert v-if="preview.errors.length" message="请处理以下问题后重新预览" show-icon type="warning">
@@ -349,6 +451,54 @@ async function release() {
                     等待{{ row.upstreamProcesses.map(processLabel).join('、') }}报出合格批次后领料
                   </li>
                 </ul>
+                <details
+                  v-if="row.status === 'READY' && row.process && !inputsChanged"
+                  class="text-sm md:col-span-3"
+                >
+                  <summary class="cursor-pointer text-primary">
+                    调整任务
+                    <span class="ml-1 text-muted-foreground">
+                      · {{ taskDraft(row).workDate || '未定日期' }} · {{ workerSummary(row) }}
+                    </span>
+                  </summary>
+                  <div class="mt-2 grid gap-3 rounded-md bg-muted/30 p-3 md:grid-cols-[minmax(9rem,1fr)_minmax(12rem,1.3fr)_minmax(12rem,1.5fr)]">
+                    <label class="block">
+                      <span class="mb-1 block">计划日期</span>
+                      <Input
+                        type="date"
+                        :aria-label="`${row.rowKey} 计划日期`"
+                        :disabled="busy"
+                        :value="taskDraft(row).workDate ?? ''"
+                        @update:value="(value) => updateTask(row, { workDate: value || undefined })"
+                      />
+                    </label>
+                    <label class="block">
+                      <span class="mb-1 block">负责人</span>
+                      <Select
+                        :aria-label="`${row.rowKey} 负责人`"
+                        :disabled="busy"
+                        :options="workerOptions(row.process)"
+                        :value="taskDraft(row).workerIds ?? []"
+                        class="w-full"
+                        mode="multiple"
+                        option-filter-prop="label"
+                        placeholder="留空时进入任务大厅"
+                        show-search
+                        @update:value="(value) => updateTask(row, { workerIds: (value ?? []) as number[] })"
+                      />
+                    </label>
+                    <label class="block">
+                      <span class="mb-1 block">任务备注</span>
+                      <Input
+                        :aria-label="`${row.rowKey} 任务备注`"
+                        :disabled="busy"
+                        :maxlength="200"
+                        :value="taskDraft(row).note ?? ''"
+                        @update:value="(value) => updateTask(row, { note: value || undefined })"
+                      />
+                    </label>
+                  </div>
+                </details>
               </li>
             </ol>
             <Alert v-if="preview.warnings.length" message="开工前核对" show-icon type="info">
@@ -365,7 +515,7 @@ async function release() {
         <p v-if="releaseError" class="m-0 mr-auto text-left text-sm text-destructive" role="alert">{{ releaseError }}</p>
         <div class="flex flex-wrap justify-end gap-2">
           <Button :disabled="submitting" size="large" @click="open = false">取消</Button>
-          <Button v-if="hasShortage" :disabled="!canPreview" :loading="previewing" size="large" @click="prepare">预览工序</Button>
+          <Button v-if="hasShortage" :disabled="!canPreview" :loading="previewing" size="large" @click="prepare">重新预览</Button>
           <Button v-if="hasShortage" :disabled="!canRelease" :loading="submitting" size="large" type="primary" @click="release">
             确认下发
           </Button>

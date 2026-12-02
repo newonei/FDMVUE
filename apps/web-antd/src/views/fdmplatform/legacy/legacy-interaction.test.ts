@@ -12,6 +12,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import MigrationSource from '../documents/MigrationSource.vue';
 import LegacyDetail from './LegacyDetail.vue';
 import LegacyPanel from './LegacyPanel.vue';
 import LegacyWorkspace from './LegacyWorkspace.vue';
@@ -20,11 +21,19 @@ const mocks = vi.hoisted(() => ({
   summary: vi.fn(),
   records: vi.fn(),
   detail: vi.fn(),
+  nativeAvailable: vi.fn(),
+  nativeDetail: vi.fn(),
+  nativeRelated: vi.fn(),
+  nativeRelatedDetail: vi.fn(),
 }));
 vi.mock('#/api/fdmplatform/legacy', () => ({
   getLegacySummary: mocks.summary,
   getLegacyRecords: mocks.records,
   getLegacyDetail: mocks.detail,
+  getContractSourceAvailable: mocks.nativeAvailable,
+  getNativeSource: mocks.nativeDetail,
+  getNativeSourceRelated: mocks.nativeRelated,
+  getNativeSourceRelatedDetail: mocks.nativeRelatedDetail,
 }));
 vi.mock('ant-design-vue', () => {
   const block = defineComponent({
@@ -295,6 +304,7 @@ beforeEach(() => {
   mocks.summary.mockResolvedValue(sourceSummary());
   mocks.records.mockResolvedValue({ list: [], total: 0 });
   mocks.detail.mockImplementation(async (id: string) => sourceDetail(id));
+  mocks.nativeAvailable.mockResolvedValue(false);
 });
 afterEach(() => {
   for (const unmount of unmounts.splice(0)) unmount();
@@ -404,6 +414,109 @@ describe('原系统记录真实组件交互', () => {
       pageNo: 1,
       pageSize: 50,
     });
+  });
+  it('原生溯源在同一合同锚点分页查看原关联单据，返回时保留筛选', async () => {
+    const anchor = { kind: 'CONTRACT', nativeId: 'fdm-1', recordId: 'line-1' };
+    const target = sourceRecord('source-payment', {
+      kind: 'PURCHASE_PAYMENT',
+      sourceStatus: '审核中',
+    });
+    mocks.nativeDetail.mockResolvedValue(
+      sourceDetail('source-contract', {
+        relatedCounts: { PURCHASE_PAYMENT: 12, WORK_COMMENT: 1, OTHER_KIND: 1 },
+      }),
+    );
+    mocks.nativeRelated.mockResolvedValue({ list: [target], total: 12 });
+    mocks.nativeRelatedDetail.mockResolvedValue(
+      sourceDetail(target.id, { record: target }),
+    );
+    const { root } = await mount(LegacyDetail, {
+      open: true,
+      nativeSource: anchor,
+    });
+
+    click(root, '关联原记录');
+    await flush();
+    expect(root.textContent).toContain('工作批注 (1)');
+    expect(root.textContent).toContain('OTHER_KIND (1)');
+    expect(mocks.nativeRelated).toHaveBeenLastCalledWith(anchor, {
+      kind: undefined,
+      pageNo: 1,
+      pageSize: 10,
+    });
+    const filter = [...root.querySelectorAll('select')].find((select) =>
+      [...select.options].some((option) => option.value === 'PURCHASE_PAYMENT'),
+    )!;
+    filter.value = 'PURCHASE_PAYMENT';
+    filter.dispatchEvent(new Event('change'));
+    await flush();
+    const table = root
+      .querySelector('[data-row="source-payment"]')!
+      .closest('section')!;
+    click(table, '下一页');
+    await flush();
+    click(root, 'JZ-source-payment');
+    await flush();
+    expect(mocks.nativeRelatedDetail).toHaveBeenLastCalledWith(
+      anchor,
+      target.id,
+      {
+        pageNo: 1,
+        pageSize: 50,
+      },
+    );
+    expect(root.textContent).toContain('审核中');
+    expect(root.textContent).toContain('源字段-source-payment');
+    expect(root.textContent).not.toContain('关联原记录');
+
+    click(root, '返回上一条');
+    await flush();
+    expect(mocks.nativeRelated).toHaveBeenLastCalledWith(anchor, {
+      kind: 'PURCHASE_PAYMENT',
+      pageNo: 2,
+      pageSize: 10,
+    });
+    expect(mocks.records).not.toHaveBeenCalled();
+    expect(mocks.detail).not.toHaveBeenCalled();
+  });
+  it('有迁移信息的合同直接显示来源入口，不检查历史绑定', async () => {
+    const { root } = await mount(MigrationSource, {
+      migration: { sourceSystem: 'JINZHI', recordId: 'original' },
+      nativeSource: { kind: 'CONTRACT', nativeId: 'imported' },
+    });
+    expect(root.textContent).toContain('查看原始字段与溯源');
+    expect(mocks.nativeAvailable).not.toHaveBeenCalled();
+  });
+  it('手工合同查询绑定后按原生 ID 查看，切换合同忽略旧结果', async () => {
+    const late = deferred<boolean>();
+    mocks.nativeAvailable.mockImplementation(async (id: string) => {
+      if (id === 'old') return late.promise;
+      return id === 'archived';
+    });
+    mocks.nativeDetail.mockResolvedValue(sourceDetail('original'));
+    const props = reactive({
+      nativeSource: { kind: 'CONTRACT', nativeId: 'old' },
+    });
+    const { root } = await mount(MigrationSource, props);
+    props.nativeSource = { kind: 'CONTRACT', nativeId: 'unbound' };
+    await flush();
+    late.resolve(true);
+    await flush();
+    expect(root.textContent).not.toContain('查看原始字段与溯源');
+
+    props.nativeSource = { kind: 'CONTRACT', nativeId: 'archived' };
+    await flush();
+    click(root, '查看原始字段与溯源');
+    await flush();
+    expect(mocks.nativeDetail).toHaveBeenLastCalledWith(props.nativeSource, {
+      pageNo: 1,
+      pageSize: 50,
+    });
+    expect(root.textContent).toContain('源字段-original');
+    props.nativeSource = { kind: 'CONTRACT', nativeId: 'unbound' };
+    await flush();
+    expect(root.querySelector('aside')).toBeNull();
+    expect(root.textContent).not.toContain('查看原始字段与溯源');
   });
   it('详情切换和关闭后返回的旧请求不会显示旧记录', async () => {
     const old = deferred<LegacyDetailView>();

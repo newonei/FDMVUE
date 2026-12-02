@@ -88,6 +88,7 @@ import {
   salesChannelOf,
 } from '../sales-channel';
 import { detailTabFor } from '../workspaces';
+import { contractFileCounts } from './contract-files';
 import { contractMainline, contractNextStep } from './contract-mainline';
 import { contractItemPipeline } from './contract-progress';
 import { loadContractRelatedDocs } from './contract-related-docs';
@@ -185,7 +186,16 @@ function stockOutSaved(value: StockOut) {
  * 点击单据主题打开详情，出入库、付款与报销进入各自的业务抽屉。
  */
 type RelatedTabKey = `doc:${string}`;
+const primaryRelatedKinds = ['orders', 'requests', 'receipts'];
 const relatedDocs = ref<RelatedDocGroup[]>([]);
+const primaryRelatedDocs = computed(() =>
+  primaryRelatedKinds
+    .map((kind) => relatedDocs.value.find((group) => group.key === kind))
+    .filter((group) => group !== undefined),
+);
+const otherRelatedDocs = computed(() =>
+  relatedDocs.value.filter((group) => !primaryRelatedKinds.includes(group.key)),
+);
 const relatedDocsError = ref('');
 let relatedDocsSequence = 0;
 const stockInViewing = ref<StockIn>();
@@ -346,6 +356,10 @@ let activationKey = newIdempotencyKey();
 const attachments = ref<ContractFileListing>();
 const attachmentError = ref('');
 const attachmentLoading = ref(false);
+const attachmentCount = computed(
+  () => contractFileCounts(attachments.value?.items ?? [], false).ALL,
+);
+let attachmentSequence = 0;
 const audit = ref<BusinessRecord[]>([]);
 const auditError = ref('');
 const shipmentNotes = ref<ShipmentNote[]>([]);
@@ -530,17 +544,18 @@ const columns = (...pairs: string[]) =>
     return { key: key!, title: title! };
   });
 async function loadFiles() {
-  if (!props.contract) return;
-  const id = props.contract.id;
+  const id = props.contract?.id;
+  if (!id || !props.open) return;
+  const run = ++attachmentSequence;
   attachmentLoading.value = true;
   attachmentError.value = '';
   try {
     const result = await getContractFiles(id);
-    if (id === props.contract?.id) attachments.value = result;
+    if (run === attachmentSequence) attachments.value = result;
   } catch (error) {
-    attachmentError.value = errorText(error);
+    if (run === attachmentSequence) attachmentError.value = errorText(error);
   } finally {
-    attachmentLoading.value = false;
+    if (run === attachmentSequence) attachmentLoading.value = false;
   }
 }
 async function loadSummary() {
@@ -626,6 +641,10 @@ watch(
     stockOutOpen.value = false;
     stockOutViewing.value = undefined;
     stockOuts.value = [];
+    ++attachmentSequence;
+    attachments.value = undefined;
+    attachmentLoading.value = false;
+    attachmentError.value = '';
     ++relatedDocsSequence;
     relatedDocs.value = [];
     relatedDocsError.value = '';
@@ -642,7 +661,6 @@ watch(
     if (!props.open) autoRanFor = undefined;
     if (props.open && props.contract) {
       activeTab.value = detailTabFor(props.workspace, props.initialTab);
-      attachments.value = undefined;
       audit.value = [];
       customs.value = undefined;
       shipmentNotes.value = [];
@@ -1185,6 +1203,7 @@ async function download(file: { id: string; name: string }) {
           补齐办理资料
         </Button>
         <MigrationSource
+          v-if="open"
           :migration="contract.migration"
           :block-reasons="contract.blockReasons"
           :native-source="{ kind: 'CONTRACT', nativeId: contract.id }"
@@ -1295,6 +1314,39 @@ async function download(file: { id: string; name: string }) {
               :invoices="invoiceRows"
               @open="(value) => (activeTab = value as DetailTab)"
               @open-order="openPurchaseOrder"
+            />
+          </TabPane>
+          <TabPane
+            key="attachments"
+            :tab="
+              attachmentCount ? `合同附件 (${attachmentCount})` : '合同附件'
+            "
+          >
+            <ContractFilesPanel
+              :contract-id="contract.id"
+              :contract-name="contractTitle"
+              :listing="attachments"
+              :directory="directory"
+              :error="attachmentError"
+              :loading="attachmentLoading"
+              uploadable
+              @refresh="loadFiles"
+              @removed="emit('refresh')"
+              @busy="(value) => (attachmentBusy = value)"
+            />
+          </TabPane>
+
+          <TabPane
+            v-for="group in primaryRelatedDocs"
+            :key="`doc:${group.key}`"
+            :tab="`${group.title} ${group.total}`"
+          >
+            <ContractRelatedDocs
+              :group="group"
+              :disabled="childOpen"
+              @open="openRelatedDoc"
+              @cancel-receipt="cancelRelatedReceipt"
+              @more="group.kind && openDocuments(group.kind, 'list')"
             />
           </TabPane>
 
@@ -1684,7 +1736,7 @@ async function download(file: { id: string; name: string }) {
           </TabPane>
 
           <TabPane
-            v-for="group in relatedDocs"
+            v-for="group in otherRelatedDocs"
             :key="`doc:${group.key}`"
             :tab="`${group.title} ${group.total}`"
           >
@@ -1697,20 +1749,6 @@ async function download(file: { id: string; name: string }) {
             />
           </TabPane>
 
-          <TabPane key="attachments" tab="合同附件">
-            <ContractFilesPanel
-              :contract-id="contract.id"
-              :contract-name="contractTitle"
-              :listing="attachments"
-              :directory="directory"
-              :error="attachmentError"
-              :loading="attachmentLoading"
-              uploadable
-              @refresh="loadFiles"
-              @removed="emit('refresh')"
-              @busy="(value) => (attachmentBusy = value)"
-            />
-          </TabPane>
           <TabPane key="audit" tab="操作记录">
             <Alert v-if="auditError" :message="auditError" type="error" />
             <section

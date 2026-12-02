@@ -1031,7 +1031,7 @@ describe('production order page', () => {
     expect(taskOnlyRow.nextElementSibling?.textContent).not.toContain('TASK-1');
 
     const stockRow = rows.find((row) => row.textContent?.includes('DZ2400009'))!;
-    expect(stockRow.textContent).toContain('选定批次，再预览需要接续的工序');
+    expect(stockRow.textContent).toContain('有匹配的上游库存，请核对可接续的工序');
     button('核对库存', stockRow).click();
     await flush();
     expect(stockRow.nextElementSibling?.textContent).toContain('YH-1');
@@ -1100,7 +1100,7 @@ describe('production order page', () => {
     await flush();
     const panel = document.querySelector<HTMLElement>('#factory-order-fulfillment-panel')!;
     const row = [...panel.querySelectorAll('table[aria-label="待补产品"] > tbody > tr')].find((element) => element.textContent?.includes('SHORT-B'))!;
-    button('补派工', row).click();
+    button('一键补单', row).click();
     await flush();
     expect(document.querySelector('[aria-label="补派工表单"]')).not.toBeNull();
     expect(mocks.showShortageDispatch).toHaveBeenLastCalledWith({

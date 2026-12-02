@@ -32,7 +32,7 @@ export interface LegacySummary {
 
 export interface LegacyRecord {
   id: string;
-  kind: LegacyKind;
+  kind: string;
   externalId: null | string;
   documentNo: null | string;
   title: null | string;
@@ -57,7 +57,7 @@ export interface LegacyDetailView {
   list: { rowNo: number; values: Record<string, unknown> }[];
   total: number;
   issues: { field: string; reason: string; value: unknown }[];
-  relatedCounts: Partial<Record<LegacyKind, number>>;
+  relatedCounts: Partial<Record<string, number>>;
 }
 
 export interface LegacyQuery {
@@ -86,12 +86,44 @@ export interface NativeSourceRef {
   nativeId: string;
   recordId?: string;
 }
+
+function nativeSourcePath(source: NativeSourceRef) {
+  return `/fdmplatform/v1/sources/${source.kind}/${encodeURIComponent(source.nativeId)}`;
+}
+
+export function getContractSourceAvailable(nativeId: string) {
+  return requestClient.get<boolean>(
+    `${nativeSourcePath({ kind: 'CONTRACT', nativeId })}/available`,
+    { silent: true },
+  );
+}
+
 export function getNativeSource(
   source: NativeSourceRef,
   params: { pageNo: number; pageSize: number },
 ) {
+  return requestClient.get<LegacyDetailView>(nativeSourcePath(source), {
+    params: { ...params, recordId: source.recordId },
+  });
+}
+
+export function getNativeSourceRelated(
+  source: NativeSourceRef,
+  params: { kind?: string; pageNo: number; pageSize: number },
+) {
+  return requestClient.get<PageResult<LegacyRecord>>(
+    `${nativeSourcePath(source)}/related`,
+    { params: { ...params, recordId: source.recordId } },
+  );
+}
+
+export function getNativeSourceRelatedDetail(
+  source: NativeSourceRef,
+  sourceRecordId: string,
+  params: { pageNo: number; pageSize: number },
+) {
   return requestClient.get<LegacyDetailView>(
-    `/fdmplatform/v1/sources/${source.kind}/${encodeURIComponent(source.nativeId)}`,
+    `${nativeSourcePath(source)}/related/${encodeURIComponent(sourceRecordId)}`,
     { params: { ...params, recordId: source.recordId } },
   );
 }

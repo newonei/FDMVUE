@@ -28,6 +28,8 @@ import {
   getLegacyDetail,
   getLegacyRecords,
   getNativeSource,
+  getNativeSourceRelated,
+  getNativeSourceRelatedDetail,
 } from '#/api/fdmplatform/legacy';
 import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 
@@ -36,7 +38,7 @@ import RelatedLink from '../documents/RelatedLink.vue';
 import {
   allLegacyKinds,
   legacyAmount,
-  legacyLabels,
+  legacyKindLabel,
   legacyNativeTarget,
   legacyRecordName,
   legacyText,
@@ -59,7 +61,7 @@ const pageNo = ref(1);
 const pageSize = ref(50);
 const selectedColumns = ref<string[]>([]);
 const related = ref<LegacyRecord[]>([]);
-const relatedKind = ref<LegacyKind>();
+const relatedKind = ref<string>();
 const relatedPage = ref(1);
 const relatedSize = ref(10);
 const relatedTotal = ref(0);
@@ -67,6 +69,8 @@ const relatedLoading = ref(false);
 const relatedError = ref('');
 let sequence = 0;
 let relatedSequence = 0;
+type RelatedPosition = { kind: string | undefined; page: number };
+let nativeRelatedPosition: RelatedPosition | undefined;
 const fields = computed(
   () =>
     view.value?.fields.filter((entry) =>
@@ -88,14 +92,27 @@ const columns = computed(() => [
     .filter((column) => selectedColumns.value.includes(column.key))
     .map((column) => ({ title: column.label, key: column.key, width: 170 })),
 ]);
-const relatedOptions = computed(() =>
-  allLegacyKinds
-    .filter((kind) => (view.value?.relatedCounts[kind] ?? 0) > 0)
+const showRelated = computed(
+  () => !props.nativeSource || stack.value.length === 0,
+);
+const relatedOptions = computed(() => {
+  const counts = view.value?.relatedCounts ?? {};
+  const kinds = props.nativeSource ? Object.keys(counts) : allLegacyKinds;
+  const options = kinds
+    .filter((kind) => (counts[kind] ?? 0) > 0)
     .map((kind) => ({
       value: kind,
-      label: `${legacyLabels[kind]} (${view.value?.relatedCounts[kind] ?? 0})`,
-    })),
-);
+      label: `${legacyKindLabel(kind)} (${counts[kind]})`,
+    }));
+  if (props.nativeSource && options.length > 0) {
+    const total = Object.values(counts).reduce<number>(
+      (sum, count) => sum + (count ?? 0),
+      0,
+    );
+    options.unshift({ value: '', label: `全部类型 (${total})` });
+  }
+  return options;
+});
 const relatedColumns = [
   { title: '原单据 / 记录', key: 'document', width: 260 },
   { title: '类型', key: 'kind', width: 130 },
@@ -104,7 +121,7 @@ const relatedColumns = [
   { title: '原状态', key: 'sourceStatus', width: 120 },
 ];
 
-async function load(reset: boolean) {
+async function load(reset: boolean, relatedPosition?: RelatedPosition) {
   const id = currentId.value;
   const run = ++sequence;
   if (!props.open || !id) return;
@@ -116,29 +133,31 @@ async function load(reset: boolean) {
     tab.value = 'fields';
     fieldKeyword.value = '';
     related.value = [];
-    relatedPage.value = 1;
+    relatedPage.value = relatedPosition?.page ?? 1;
     relatedTotal.value = 0;
     relatedError.value = '';
     relatedLoading.value = false;
     ++relatedSequence;
   } else if (view.value) view.value = { ...view.value, list: [] };
   try {
-    const result = await (props.nativeSource
-      ? getNativeSource(props.nativeSource, {
-          pageNo: pageNo.value,
-          pageSize: pageSize.value,
-        })
-      : getLegacyDetail(id, {
-          pageNo: pageNo.value,
-          pageSize: pageSize.value,
-        }));
+    const params = { pageNo: pageNo.value, pageSize: pageSize.value };
+    let result: Awaited<ReturnType<typeof getLegacyDetail>>;
+    if (!props.nativeSource) result = await getLegacyDetail(id, params);
+    else if (stack.value.length > 0)
+      result = await getNativeSourceRelatedDetail(
+        props.nativeSource,
+        id,
+        params,
+      );
+    else result = await getNativeSource(props.nativeSource, params);
     if (run !== sequence || !props.open || currentId.value !== id) return;
     view.value = result;
     if (reset) {
       selectedColumns.value = result.columns.map((column) => column.key);
-      relatedKind.value = allLegacyKinds.find(
-        (kind) => (result.relatedCounts[kind] ?? 0) > 0,
-      );
+      relatedKind.value = props.nativeSource
+        ? (relatedPosition?.kind ?? '')
+        : allLegacyKinds.find((kind) => (result.relatedCounts[kind] ?? 0) > 0);
+      if (relatedPosition) tab.value = 'related';
     }
   } catch (error) {
     if (run === sequence)
@@ -152,15 +171,30 @@ async function loadRelated() {
   related.value = [];
   relatedTotal.value = 0;
   relatedError.value = '';
-  if (!currentId.value || !relatedKind.value) return;
+  if (
+    !props.open ||
+    !currentId.value ||
+    !showRelated.value ||
+    relatedOptions.value.length === 0
+  ) {
+    return;
+  }
   relatedLoading.value = true;
   try {
-    const result = await getLegacyRecords({
-      relatedId: currentId.value,
-      kind: relatedKind.value,
+    const params = {
       pageNo: relatedPage.value,
       pageSize: relatedSize.value,
-    });
+    };
+    const result = await (props.nativeSource
+      ? getNativeSourceRelated(props.nativeSource, {
+          ...params,
+          kind: relatedKind.value || undefined,
+        })
+      : getLegacyRecords({
+          ...params,
+          relatedId: currentId.value,
+          kind: relatedKind.value as LegacyKind,
+        }));
     if (run !== relatedSequence || !props.open) return;
     related.value = result.list;
     relatedTotal.value = result.total;
@@ -171,6 +205,12 @@ async function loadRelated() {
   }
 }
 function openRelated(id: string) {
+  if (props.nativeSource) {
+    nativeRelatedPosition = {
+      kind: relatedKind.value,
+      page: relatedPage.value,
+    };
+  }
   if (currentId.value) stack.value.push(currentId.value);
   currentId.value = id;
   void load(true);
@@ -179,7 +219,9 @@ function back() {
   const id = stack.value.pop();
   if (!id) return;
   currentId.value = id;
-  void load(true);
+  const relatedPosition = nativeRelatedPosition;
+  nativeRelatedPosition = undefined;
+  void load(true, relatedPosition);
 }
 function close() {
   ++sequence;
@@ -218,6 +260,7 @@ watch(
     }
     currentId.value = props.nativeSource?.nativeId ?? props.id;
     stack.value = [];
+    nativeRelatedPosition = undefined;
     void load(true);
   },
   { immediate: true },
@@ -242,7 +285,13 @@ onBeforeUnmount(() => {
   >
     <template #extra>
       <Space>
-        <Button v-if="stack.length" @click="back">返回上一条原记录</Button><Button :loading="loading" @click="load(false)"> 重新读取 </Button>
+        <Button v-if="stack.length" @click="back">返回上一条原记录</Button>
+        <Button
+          :loading="tab === 'related' ? relatedLoading : loading"
+          @click="tab === 'related' ? loadRelated() : load(false)"
+        >
+          重新读取
+        </Button>
       </Space>
     </template>
     <Space direction="vertical" style="width: 100%" :size="16">
@@ -251,7 +300,9 @@ onBeforeUnmount(() => {
       <template v-if="view">
         <Card size="small">
           <Space wrap>
-            <Tag color="blue">{{ legacyLabels[view.record.kind] }}</Tag><strong>{{ legacyRecordName(view.record) }}</strong><Tag>{{ legacyText(view.record.sourceStatus) }}</Tag>
+            <Tag color="blue">{{ legacyKindLabel(view.record.kind) }}</Tag>
+            <strong>{{ legacyRecordName(view.record) }}</strong>
+            <Tag>{{ legacyText(view.record.sourceStatus) }}</Tag>
           </Space>
           <Descriptions :column="3" size="small" style="margin-top: 12px">
             <Descriptions.Item label="客户 / 供应商">
@@ -340,7 +391,7 @@ onBeforeUnmount(() => {
               </Table>
             </Space>
           </TabPane>
-          <TabPane v-if="!nativeSource" key="related" tab="关联原记录">
+          <TabPane v-if="showRelated" key="related" tab="关联原记录">
             <Space direction="vertical" style="width: 100%">
               <Alert
                 type="info"
@@ -384,7 +435,7 @@ onBeforeUnmount(() => {
                     {{ legacyRecordName(record as LegacyRecord) }}
                   </Button>
                   <span v-else-if="column.key === 'kind'">{{
-                    legacyLabels[(record as LegacyRecord).kind]
+                    legacyKindLabel(record.kind)
                   }}</span>
                   <span v-else-if="column.key === 'amount'">{{
                     legacyAmount(record as LegacyRecord)

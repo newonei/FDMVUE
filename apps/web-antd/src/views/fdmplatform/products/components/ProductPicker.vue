@@ -229,7 +229,7 @@ function afterCreated(product: Product) {
           :data-source="data"
           row-key="id"
           :loading="loading"
-          :scroll="{ x: 1040, y: 'calc(100vh - 420px)' }"
+          :scroll="{ x: 1230, y: 'calc(100vh - 420px)' }"
           :row-selection="{
             type: single ? 'radio' : 'checkbox',
             selectedRowKeys: selectedKeys,
@@ -264,6 +264,7 @@ function afterCreated(product: Product) {
             },
             { title: '型号 · 规格', key: 'specification' },
             { title: '颜色 / 制造结构', key: 'colors', width: 220 },
+            { title: '定制说明', key: 'printing', width: 190 },
             { title: '单位', dataIndex: 'unit', width: 60 },
             allowIncomplete
               ? { title: '资料', key: 'state', width: 90 }
@@ -303,6 +304,13 @@ function afterCreated(product: Product) {
               v-else-if="column.key === 'specification'"
               :title="productDescription(record as Product)"
               >{{ productDescription(record as Product) }}</span>
+            <span
+              v-else-if="column.key === 'printing'"
+              class="printing-text line-clamp-3 whitespace-pre-line"
+              :title="record.printing || undefined"
+            >
+              {{ record.printing?.trim() || '—' }}
+            </span>
             <template v-else-if="column.key === 'price'">
               <span v-if="record.referencePrice">{{
                 money(
@@ -405,6 +413,10 @@ function afterCreated(product: Product) {
 
 .product-copy strong {
   display: block;
+  overflow-wrap: anywhere;
+}
+
+.printing-text {
   overflow-wrap: anywhere;
 }
 

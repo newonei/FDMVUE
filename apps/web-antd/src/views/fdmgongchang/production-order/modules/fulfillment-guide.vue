@@ -93,11 +93,14 @@ function nextStep(item: Api.Item) {
   const lines = stockLines(item);
   const actions: string[] = [];
   if (lines.some((line) => lineHasFinishedGoods(item, line))) actions.push(`有匹配的末道库存。核对实物批次后${deliveryLabel.value}。`);
-  if (lines.some((line) => line.nextProcesses.length > 0)) actions.push('有匹配的上游库存。补派工时选定批次，再预览需要接续的工序。');
+  if (lines.some((line) => line.nextProcesses.length > 0)) actions.push(props.canPlanShortage
+    ? '一键补单可用匹配库存接续工序，并为缺料安排补产。'
+    : '有匹配的上游库存，请核对可接续的工序。');
   const inProgress = item.steps?.filter((step) => step.inProgressCount > 0).map((step) => `「${step.label}」`) ?? [];
   if (inProgress.length > 0) actions.push(`${inProgress.join('、')}有在制工序单，请核对当前报工进度。`);
-  if (actions.length === 0) return '暂未匹配到可用现货。先核对在制任务和实物，再补排缺少的工序。';
-  if (lines.length > 0 && num(match?.newProduction) > 0) actions.push('其余缺口先核对在制任务，再安排补产。');
+  if (actions.length === 0) return props.canPlanShortage
+    ? '暂未匹配到可用现货。一键补单会核对在制进度，再安排所需工序。'
+    : '暂未匹配到可用现货。请核对在制任务和实物。';
   return actions.join('');
 }
 
@@ -196,7 +199,7 @@ defineExpose({ focus });
                         {{ deliveryLabel }}
                       </Button>
                     </template>
-                    <Button v-if="canPlanShortage" size="small" type="primary" ghost @click="dispatchShortage(item, remaining)">补派工</Button>
+                    <Button v-if="canPlanShortage" size="small" type="primary" ghost @click="dispatchShortage(item, remaining)">一键补单</Button>
                   </div>
                 </td>
               </tr>

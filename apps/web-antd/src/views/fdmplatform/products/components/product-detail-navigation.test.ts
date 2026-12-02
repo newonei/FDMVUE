@@ -369,6 +369,7 @@ vi.mock('ant-design-vue', () => {
     }),
     Empty: block,
     Form: Object.assign(block, { Item: block }),
+    Image: block,
     Input: input,
     InputNumber: input,
     Menu: Object.assign(block, { Divider: block, Item: button }),
@@ -526,7 +527,7 @@ function clickText(host: ParentNode, text: string) {
 }
 
 describe('actual product detail and edit route integration', () => {
-  it('keeps expanded fields on demand and makes destructive actions available only for manageable products', async () => {
+  it('shows customization by default and makes destructive actions available only for manageable products', async () => {
     mocks.getProducts.mockResolvedValue({
       list: [
         { ...product('A'), model: '对照型号', printing: '定制说明样例' },
@@ -542,8 +543,13 @@ describe('actual product detail and edit route integration', () => {
     expect(row.querySelector('[data-table-column="model"]')?.textContent).toBe(
       '对照型号',
     );
-    expect(row.textContent).not.toContain('定制说明样例');
+    expect(
+      row.querySelector('[data-table-column="printing"]')?.textContent,
+    ).toBe('定制说明样例');
     const requestCount = mocks.getProducts.mock.calls.length;
+    clickText(host, '收起扩展列');
+    await nextTick();
+    expect(row.querySelector('[data-table-column="printing"]')).toBeNull();
     clickText(host, '展开扩展列');
     await nextTick();
     expect(row.textContent).toContain('对照型号');
@@ -556,6 +562,39 @@ describe('actual product detail and edit route integration', () => {
     await nextTick();
     expect(host.textContent).toContain('产品A');
     expect(host.textContent).toContain('删除后');
+  });
+
+  it('shows saved customization and a fallback for missing notes in the product picker', async () => {
+    const { default: ProductPicker } = await vi.importActual<
+      typeof import('./ProductPicker.vue')
+    >('./ProductPicker.vue');
+    const printing = '正面印标\n背面留白';
+    mocks.getProducts.mockResolvedValue({
+      list: [{ ...product('A'), printing }, product('B')],
+      total: 2,
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const app = createApp(ProductPicker, { companyId: 0, open: true });
+    app.mount(host);
+    dispose.push(() => {
+      app.unmount();
+      host.remove();
+    });
+
+    await vi.waitFor(() => {
+      expect(host.querySelector('header')?.textContent).toContain('定制说明');
+      const cell = host.querySelector(
+        '[data-table-row="A"] [data-table-column="printing"] span',
+      );
+      expect(cell?.textContent).toBe(printing);
+      expect(cell?.getAttribute('title')).toBe(printing);
+      expect(
+        host.querySelector(
+          '[data-table-row="B"] [data-table-column="printing"]',
+        )?.textContent,
+      ).toBe('—');
+    });
   });
 
   it('expands maintained product fields below one SKU without opening the full archive', async () => {

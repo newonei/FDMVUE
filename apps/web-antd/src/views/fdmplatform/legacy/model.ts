@@ -27,6 +27,27 @@ export const legacyLabels: Record<LegacyKind, string> = {
 };
 export const allLegacyKinds = Object.keys(legacyLabels) as LegacyKind[];
 
+const sourceKindLabels: Record<string, string> = {
+  ...legacyLabels,
+  EXPENSE_REIMBURSEMENT: '费用报销单',
+  PAYMENT_PLAN: '付款计划',
+  PURCHASE_PAYMENT_PLAN: '付款计划',
+  PURCHASE_REFUND: '采购退款记录',
+  PURCHASE_RETURN: '采购退货单',
+  PUSH_HISTORY: '推送记录',
+  REIMBURSEMENT: '费用报销单',
+  SALES_RETURN: '销售退货单',
+  WAREHOUSE: '仓库',
+  WORK_COMMENT: '工作批注',
+  WORK_REVIEW: '工作批注',
+};
+
+export function legacyKindLabel(kind: string) {
+  return Object.hasOwn(sourceKindLabels, kind)
+    ? (sourceKindLabels[kind] ?? kind)
+    : kind;
+}
+
 export function legacyDocumentKinds(kind: string): LegacyKind[] {
   const mapping: Record<string, LegacyKind[]> = {
     requests: ['PURCHASE_REQUEST'],
@@ -106,7 +127,7 @@ export function legacyRecordName(record: LegacyRecord) {
     record.documentNo ||
     record.title ||
     record.externalId ||
-    legacyLabels[record.kind]
+    legacyKindLabel(record.kind)
   );
 }
 
