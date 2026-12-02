@@ -91,6 +91,7 @@ import '../purchase/components/procurement.css';
 
 const props = defineProps<{
   embedded?: boolean;
+  initialContract?: Contract;
   kind: DocumentKind;
   open: boolean;
   row?: DocumentRow;
@@ -523,21 +524,24 @@ const lineColumns = computed<LineColumn[]>(() =>
       ),
   })),
 );
-async function load(force = false) {
+async function load(force = false, initialContract?: Contract) {
   if (!props.open || !props.row || (childOpen.value && !force)) return;
+  const { contractId, id } = props.row;
+  const initial =
+    initialContract?.id === contractId ? initialContract : undefined;
   const current = ++sequence;
   loading.value = true;
   pageError.value = '';
   record.value = undefined;
   try {
     const [value, people] = await Promise.all([
-      getContract(props.row.contractId),
-      getDirectory(0),
+      initial ?? getContract(contractId),
+      initial ? getDirectory(0).catch(() => undefined) : getDirectory(0),
     ]);
     if (current !== sequence || !props.open) return;
     contract.value = value;
     directory.value = people;
-    record.value = currentDocument(value, props.kind, props.row.id);
+    record.value = currentDocument(value, props.kind, id);
     void loadFiles();
   } catch (error) {
     if (current === sequence) pageError.value = errorText(error);
@@ -563,7 +567,7 @@ watch(
       attachments.value = undefined;
       contractFiles.value = undefined;
       attachmentError.value = '';
-      void load();
+      void load(false, props.initialContract);
     } else {
       ++sequence;
       actionOpen.value = false;

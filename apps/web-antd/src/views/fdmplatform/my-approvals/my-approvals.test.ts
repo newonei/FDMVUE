@@ -17,19 +17,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import MyApprovals from './index.vue';
 
 const mocks = vi.hoisted(() => ({
+  contract: vi.fn(),
   page: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
   remainsActionable: vi.fn<() => boolean>(),
 }));
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/dashboard/my-approvals' }),
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
 }));
 vi.mock('#/api/fdmplatform/my-approvals', () => ({
   getMyApprovals: mocks.page,
 }));
-vi.mock('../data', () => ({ errorText: (error: Error) => error.message }));
+vi.mock('#/api/fdmplatform', () => ({
+  getContract: mocks.contract,
+  getDirectory: async () => undefined,
+}));
+vi.mock('../data', () => ({
+  errorText: (error: Error) => error.message,
+  rows: (value: unknown) => (Array.isArray(value) ? value : []),
+}));
 vi.mock('@vben/common-ui', () => ({
   Page: defineComponent({
     setup:
@@ -41,7 +50,6 @@ vi.mock('@vben/common-ui', () => ({
 vi.mock('@vben/icons', () =>
   Object.fromEntries(
     [
-      'ArrowLeft',
       'BookOpenText',
       'ChevronLeft',
       'ChevronRight',
@@ -105,6 +113,58 @@ vi.mock('../components/DocumentApprovalPanel.vue', () => ({
         ),
   }),
 }));
+function originalDrawer(
+  kind: string,
+  props: string[],
+  identity: (props: any) => string,
+) {
+  return defineComponent({
+    props,
+    emits: ['close'],
+    setup:
+      (props, { emit }) =>
+      () =>
+        h(
+          'aside',
+          {
+            role: 'dialog',
+            'aria-label': kind,
+            'data-source': identity(props),
+          },
+          [h('button', { onClick: () => emit('close') }, '关闭原单')],
+        ),
+  });
+}
+vi.mock('../purchase/manage/index.vue', () => ({
+  default: originalDrawer(
+    '采购单详情',
+    ['embeddedOrder'],
+    ({ embeddedOrder }) =>
+      [embeddedOrder.contractId, embeddedOrder.orderId].join(':'),
+  ),
+}));
+vi.mock('../finance/procurement/components/FinanceDocument.vue', () => ({
+  default: originalDrawer(
+    '财务单据详情',
+    ['recordId', 'type'],
+    ({ recordId, type }) => [type, recordId].join(':'),
+  ),
+}));
+vi.mock('../components/ContractDetail.vue', () => ({
+  default: originalDrawer(
+    '合同订单详情',
+    ['contract'],
+    ({ contract }) => contract.id,
+  ),
+}));
+vi.mock('../documents/RecordDetail.vue', () => ({
+  default: originalDrawer(
+    '回款详情',
+    ['initialContract', 'row', 'kind'],
+    ({ initialContract, row, kind }) =>
+      [initialContract.id, kind, row.id].join(':'),
+  ),
+}));
 vi.mock('./OriginalDocumentPreview.vue', () => ({
   default: defineComponent({
     props: {
@@ -114,7 +174,14 @@ vi.mock('./OriginalDocumentPreview.vue', () => ({
       },
     },
     setup: (props) => () =>
-      h('section', { 'aria-label': '原单预览' }, props.target.id),
+      h(
+        'section',
+        {
+          'aria-label': '原单预览',
+          'data-approval-id': props.target.approvalId,
+        },
+        props.target.id,
+      ),
   }),
 }));
 vi.mock('ant-design-vue', () => {
@@ -134,6 +201,7 @@ vi.mock('ant-design-vue', () => {
     }),
     Input: { Search: block },
     Select: block,
+    Spin: block,
     Table: defineComponent({
       props: {
         dataSource: {
@@ -282,6 +350,12 @@ describe('my approvals', () => {
       title: '测试客户回款',
     };
     mocks.page.mockResolvedValue({ list: [receipt], partial: false, total: 1 });
+    mocks.contract.mockResolvedValue({
+      id: 'contract-1',
+      finance: {
+        receipts: [{ amount: 100, id: 'receipt-1', kind: 'PAYMENT' }],
+      },
+    });
 
     mountWorkbench();
     await click('回款记录');
@@ -294,9 +368,38 @@ describe('my approvals', () => {
     expect(approval?.dataset.documentType).toBe('CUSTOMER_RECEIPT');
     expect(approval?.dataset.contractId).toBe('contract-1');
     await click('打开原单');
-    expect(
-      approvalDialog()?.querySelector('[aria-label="原单预览"]')?.textContent,
-    ).toBe(receipt.id);
+    await vi.waitFor(() =>
+      expect(
+        approvalDialog()?.querySelector<HTMLElement>('[aria-label="回款详情"]')
+          ?.dataset.source,
+      ).toBe('contract-1:receipts:receipt-1'),
+    );
+    await click('关闭原单');
+    expect(approvalDialog()?.textContent).toContain(receipt.approvalId);
+  });
+
+  it('opens the exact receipt approval when the contract details are unavailable', async () => {
+    const receipt: MyApprovalRow = {
+      ...row('receipt-scope', false),
+      contractId: 'contract-1',
+      docType: 'CUSTOMER_RECEIPT',
+      id: 'receipt-1',
+    };
+    mocks.page.mockResolvedValue({ list: [receipt], partial: false, total: 1 });
+    mocks.contract.mockRejectedValue(new Error('没有读取合同的权限'));
+
+    mountWorkbench();
+    await vi.waitFor(() => expect(root?.textContent).toContain('查看审批'));
+    await click('查看审批');
+    await click('打开原单');
+    await vi.waitFor(() =>
+      expect(
+        approvalDialog()?.querySelector<HTMLElement>('[aria-label="原单预览"]')
+          ?.dataset.approvalId,
+      ).toBe(receipt.approvalId),
+    );
+    await click('返回审批');
+    expect(approvalDialog()?.textContent).toContain(receipt.approvalId);
   });
 
   it('opens the matching approval round, then refreshes the active scope after a decision', async () => {
@@ -384,28 +487,48 @@ describe('my approvals', () => {
     expect(findButton('下一条待办')).toBeUndefined();
   });
 
-  it('previews the source document and returns to the same approval in the workbench', async () => {
-    const current = row('preview-attempt', true);
-    mocks.page.mockResolvedValue({ list: [current], partial: false, total: 1 });
+  it.each([
+    ['PURCHASE_ORDER', 'contract-1', '采购单详情', 'contract-1:source-1'],
+    ['PURCHASE_ORDER', undefined, '采购单详情', 'standalone:source-1'],
+    ['SALES_CONTRACT', undefined, '合同订单详情', 'source-1'],
+    ['REIMBURSEMENT', undefined, '财务单据详情', 'REIMBURSEMENT:source-1'],
+    ['PAYMENT', undefined, '财务单据详情', 'PAYMENT:source-1'],
+  ] as const)(
+    'opens the %s source drawer without leaving the approval',
+    async (docType, contractId, heading, source) => {
+      const current: MyApprovalRow = {
+        ...row('original-attempt', true),
+        contractId,
+        docType,
+        id: 'source-1',
+      };
+      mocks.page.mockResolvedValue({
+        list: [current],
+        partial: false,
+        total: 1,
+      });
+      mocks.contract.mockResolvedValue({ id: current.id });
 
-    mountWorkbench();
-    await vi.waitFor(() => expect(root?.textContent).toContain('办理审批'));
-    await click('办理审批');
-    await click('打开原单');
-    const preview = approvalDialog()?.querySelector<HTMLElement>(
-      '[aria-label="原单预览"]',
-    );
-    expect(preview?.textContent).toBe(current.id);
-    expect(preview?.style.display).not.toBe('none');
-    expect(root?.textContent).toContain('待我审批');
-    expect(mocks.push).not.toHaveBeenCalled();
+      mountWorkbench();
+      await vi.waitFor(() => expect(root?.textContent).toContain('办理审批'));
+      await click('办理审批');
+      const approval = findButton(current.approvalId);
+      await click('打开原单');
+      const sourceDrawer = () =>
+        approvalDialog()?.querySelector<HTMLElement>(
+          `[aria-label="${heading}"]`,
+        );
+      await vi.waitFor(() =>
+        expect(sourceDrawer()?.dataset.source).toBe(source),
+      );
+      expect(findButton(current.approvalId)).toBe(approval);
 
-    await click('返回审批');
-    expect(!preview?.isConnected || preview.style.display === 'none').toBe(
-      true,
-    );
-    expect(approvalDialog()?.textContent).toContain(current.approvalId);
-    expect(mocks.page).toHaveBeenCalledTimes(1);
-    expect(mocks.push).not.toHaveBeenCalled();
-  });
+      await click('关闭原单');
+      expect(sourceDrawer()).toBeNull();
+      expect(findButton(current.approvalId)).toBe(approval);
+      expect(mocks.page).toHaveBeenCalledTimes(1);
+      expect(mocks.push).not.toHaveBeenCalled();
+      expect(mocks.replace).not.toHaveBeenCalled();
+    },
+  );
 });

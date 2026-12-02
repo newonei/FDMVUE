@@ -17,7 +17,6 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 import { Page } from '@vben/common-ui';
 import {
-  ArrowLeft,
   BookOpenText,
   ChevronLeft,
   ChevronRight,
@@ -39,7 +38,7 @@ import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 import DocumentApprovalPanel from '../components/DocumentApprovalPanel.vue';
 import { errorText } from '../data';
 import { useRouteOwner } from '../documents/useRouteOwner';
-import OriginalDocumentPreview from './OriginalDocumentPreview.vue';
+import OriginalDocumentDrawer from './OriginalDocumentDrawer.vue';
 
 defineOptions({ name: 'FdmPlatformMyApprovals' });
 
@@ -108,7 +107,6 @@ const filter = ref<{
 }>({});
 const selected = ref<MyApprovalRow>();
 const showOriginal = ref(false);
-const originalOpened = ref(false);
 const detailContent = ref<HTMLElement>();
 const approvalPanel = ref<InstanceType<typeof DocumentApprovalPanel>>();
 const continuationIndex = ref<number>();
@@ -230,7 +228,6 @@ function resetDetailScroll() {
 function showDetail(row: MyApprovalRow) {
   selected.value = row;
   showOriginal.value = false;
-  originalOpened.value = false;
   continuationIndex.value = undefined;
   resetDetailScroll();
 }
@@ -238,14 +235,12 @@ function showDetail(row: MyApprovalRow) {
 function closeDetail() {
   selected.value = undefined;
   showOriginal.value = false;
-  originalOpened.value = false;
   continuationIndex.value = undefined;
 }
 
-function toggleOriginal() {
-  originalOpened.value = true;
-  showOriginal.value = !showOriginal.value;
-  resetDetailScroll();
+function refreshAfterOriginalUpdate() {
+  void approvalPanel.value?.reload();
+  void load();
 }
 
 function showNeighbor(offset: number) {
@@ -517,11 +512,11 @@ onBeforeUnmount(() => {
 
     <FdmResizableDrawer
       :open="!!selected && routeActive"
-      :title="showOriginal ? '原单预览' : '审批详情'"
+      title="审批详情"
       :body-style="{ padding: 0, overflow: 'hidden' }"
-      :closable="!submitting"
-      :keyboard="!submitting"
-      :mask-closable="!submitting"
+      :closable="!submitting && !showOriginal"
+      :keyboard="!submitting && !showOriginal"
+      :mask-closable="!submitting && !showOriginal"
       resize-key="my-approvals"
       width="min(820px, 100vw)"
       @close="closeDetail"
@@ -529,17 +524,14 @@ onBeforeUnmount(() => {
       <template #extra>
         <Button
           v-if="selected?.id"
-          :type="showOriginal ? 'primary' : 'default'"
+          :disabled="submitting || showOriginal"
           class="original-toggle"
-          @click="toggleOriginal"
+          @click="showOriginal = true"
         >
           <template #icon>
-            <component
-              :is="showOriginal ? ArrowLeft : Search"
-              aria-hidden="true"
-            />
+            <Search aria-hidden="true" />
           </template>
-          {{ showOriginal ? '返回审批' : '打开原单' }}
+          打开原单
         </Button>
       </template>
 
@@ -576,7 +568,6 @@ onBeforeUnmount(() => {
 
           <nav
             v-if="
-              !showOriginal &&
               continuationIndex === undefined &&
               selectedIndex >= 0 &&
               rows.length > 1
@@ -607,7 +598,7 @@ onBeforeUnmount(() => {
           </nav>
         </header>
 
-        <div v-show="!showOriginal" class="detail-approval">
+        <div class="detail-approval">
           <div v-if="continuationIndex !== undefined" class="decision-banner">
             <div role="status" class="decision-status">
               <CircleCheckBig aria-hidden="true" />
@@ -629,14 +620,15 @@ onBeforeUnmount(() => {
             @changed="onApprovalChanged"
           />
         </div>
-
-        <OriginalDocumentPreview
-          v-if="originalOpened"
-          v-show="showOriginal"
-          :key="selected.approvalId"
-          :target="selected"
-        />
       </div>
+
+      <OriginalDocumentDrawer
+        v-if="selected && showOriginal && routeActive"
+        :key="selected.approvalId"
+        :target="selected"
+        @close="showOriginal = false"
+        @updated="refreshAfterOriginalUpdate"
+      />
     </FdmResizableDrawer>
   </Page>
 </template>
