@@ -1186,10 +1186,11 @@ async function download(file: { id: string; name: string }) {
         />
 
         <AiCheckPanel
-          v-if="!ended"
+          v-if="open && !ended"
           :doc-type="contractAiCheckType(contract.businessType)"
           :doc-id="contract.id"
           :revision="contract.version"
+          default-collapsed
         />
 
         <Button

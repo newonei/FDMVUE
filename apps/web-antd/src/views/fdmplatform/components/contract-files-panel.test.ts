@@ -1,20 +1,32 @@
 /* eslint-disable vue/one-component-per-file -- Small adapters exercise the actual contract upload queue. */
-import type { ContractFileListing } from '../../../api/fdmplatform/contract-files';
+import type { PropType } from 'vue';
+
+import type {
+  ContractFile,
+  ContractFileListing,
+} from '../../../api/fdmplatform/contract-files';
 
 import { createApp, defineComponent, h, nextTick, ref } from 'vue';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { previewMimeType } from '../../../components/file-preview/formats';
 import ContractFilesPanel from './ContractFilesPanel.vue';
 
-const mocks = vi.hoisted(() => ({ upload: vi.fn(), success: vi.fn(), key: 0 }));
+const mocks = vi.hoisted(() => ({
+  download: vi.fn(),
+  key: 0,
+  showPreview: vi.fn(),
+  success: vi.fn(),
+  upload: vi.fn(),
+}));
 vi.mock('#/api/fdmplatform', () => ({
   uploadAttachment: mocks.upload,
   newIdempotencyKey: () => `upload-key-${++mocks.key}`,
 }));
 vi.mock('#/api/fdmplatform/contract-files', () => ({
   contractFileRenamable: () => false,
-  downloadContractFile: vi.fn(),
+  downloadContractFile: mocks.download,
   renameContractFile: vi.fn(),
 }));
 vi.mock(
@@ -27,10 +39,15 @@ vi.mock('@vben/icons', () => ({
 vi.mock('../data', () => ({ errorText: (error: Error) => error.message }));
 vi.mock('./attachment-preview', () => ({
   attachmentTime: () => '',
-  previewMimeType: () => undefined,
+  previewMimeType,
 }));
 vi.mock('./AttachmentPreview.vue', () => ({
-  default: defineComponent({ render: () => null }),
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({ show: mocks.showPreview });
+      return () => null;
+    },
+  }),
 }));
 vi.mock('./RenameFileDialog.vue', () => ({
   default: defineComponent({ render: () => null }),
@@ -58,7 +75,20 @@ vi.mock('ant-design-vue', () => {
     Input: { Search: Wrap },
     Radio: { Group: Wrap, Button: Wrap },
     Space: Wrap,
-    Table: Wrap,
+    Table: defineComponent({
+      props: {
+        dataSource: { type: Array as PropType<ContractFile[]>, required: true },
+      },
+      setup:
+        (props, { slots }) =>
+        () =>
+          h(
+            'div',
+            props.dataSource.map((record) =>
+              slots.bodyCell?.({ column: { key: 'name' }, record }),
+            ),
+          ),
+    }),
     Tag: Wrap,
     Select: defineComponent({
       props: ['value', 'options', 'disabled'],
@@ -188,6 +218,39 @@ function uploadButton(host: HTMLElement) {
     /^上传[（(]/.test(item.textContent!.trim()),
   )!;
 }
+
+it('opens previews from supported attachment names and renders unsupported names as text', async () => {
+  const { host, listing } = await mount({ uploadable: false });
+  const receipt: ContractFile = {
+    category: 'RECEIPT',
+    categoryLabel: '回款凭证',
+    group: 'FINANCE',
+    id: 'file-1',
+    name: '收汇水单.pdf',
+    size: 4,
+    source: 'BUSINESS',
+    sourceKind: 'RECEIPT',
+    sourceTitle: '回款记录',
+    superseded: false,
+  };
+  listing.value!.items = [
+    receipt,
+    { ...receipt, id: 'file-2', name: '原稿.zip' },
+  ];
+  const blob = new Blob(['data'], { type: 'application/pdf' });
+  mocks.download.mockResolvedValue(blob);
+  await settle();
+
+  expect(host.querySelector('span[title="原稿.zip"]')?.textContent).toBe(
+    '原稿.zip',
+  );
+  expect(button(host, '原稿.zip')).toBeUndefined();
+  button(host, receipt.name)!.click();
+  await settle();
+
+  expect(mocks.download).toHaveBeenCalledExactlyOnceWith('contract-1', receipt);
+  expect(mocks.showPreview).toHaveBeenCalledExactlyOnceWith(blob, receipt.name);
+});
 
 describe('contract attachment additions', () => {
   it('defaults to SALES and opens a multiple-file picker with supported design formats', async () => {

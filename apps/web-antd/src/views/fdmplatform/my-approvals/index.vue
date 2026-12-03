@@ -34,6 +34,7 @@ import { Alert, Button, Input, Select, Table, Tag } from 'ant-design-vue';
 
 import { getMyApprovals } from '#/api/fdmplatform/my-approvals';
 import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
+import AiReviewStatus from '#/views/fdmaicheck/components/AiReviewStatus.vue';
 
 import DocumentApprovalPanel from '../components/DocumentApprovalPanel.vue';
 import { errorText } from '../data';
@@ -76,6 +77,7 @@ const statusOptions = Object.entries(statuses).map(([value, item]) => ({
 
 const columns: TableColumnsType<MyApprovalRow> = [
   { key: 'document', title: '单据' },
+  { key: 'aiReview', title: 'AI 审核', width: 144 },
   { key: 'originator', title: '发起人', width: 120 },
   { key: 'approvers', title: '当前审批人', width: 158 },
   { key: 'status', title: '审批状态', width: 110 },
@@ -412,7 +414,7 @@ onBeforeUnmount(() => {
               showSizeChanger: false,
               onChange: changePage,
             }"
-            :scroll="{ x: 900 }"
+            :scroll="{ x: 1044 }"
             row-key="approvalId"
           >
             <template #emptyText>
@@ -474,6 +476,11 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
+              <AiReviewStatus
+                v-else-if="column.key === 'aiReview'"
+                :status="record.aiReview ?? { state: 'LOAD_ERROR' }"
+                show-zero-counts
+              />
               <span v-else-if="column.key === 'originator'">
                 {{ record.originatorName || '—' }}
               </span>

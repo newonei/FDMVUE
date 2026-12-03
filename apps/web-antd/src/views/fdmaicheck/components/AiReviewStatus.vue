@@ -11,7 +11,10 @@ import { Tag } from 'ant-design-vue';
 
 import { aiStatusText, SEVERITY_COLORS, SEVERITY_LABELS } from './risk';
 
-const props = defineProps<{ status?: DisplayReviewStatus }>();
+const props = defineProps<{
+  showZeroCounts?: boolean;
+  status?: DisplayReviewStatus;
+}>();
 
 const verdicts: {
   color?: string;
@@ -25,15 +28,29 @@ const verdicts: {
   { key: 'NOT_APPLICABLE', label: '不适用' },
 ];
 
+function verdictChips(counts: FdmAiCheckApi.ReviewStatus['counts']) {
+  return verdicts.flatMap(({ color, key, label }) => {
+    const count = counts?.[key] ?? 0;
+    const showZero = props.showZeroCounts && key !== 'NOT_APPLICABLE';
+    return count || showZero ? [{ label: `${label} ${count}`, color }] : [];
+  });
+}
+
 const chips = computed<{ color?: string; label: string }[]>(() => {
   const status = props.status;
+  if (
+    props.showZeroCounts &&
+    status &&
+    status.state !== 'COMPLETED' &&
+    'counts' in status &&
+    Object.keys(status.counts ?? {}).length > 0
+  ) {
+    return verdictChips(status.counts);
+  }
   switch (status?.state) {
     case 'COMPLETED': {
       if (status.aiStatus === 'NO_CHECKPOINTS') return [{ label: '未审核' }];
-      const result = verdicts.flatMap(({ color, key, label }) => {
-        const count = status.counts?.[key];
-        return count ? [{ label: `${label} ${count}`, color }] : [];
-      });
+      const result = verdictChips(status.counts);
       if (aiStatusText(status.aiStatus, undefined, true)) {
         result.unshift({
           label: result.length > 0 ? '仅规则审核' : 'AI 未完成',

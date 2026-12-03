@@ -526,7 +526,19 @@ const columns = [
       </template>
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'name'">
-          <span :title="record.name">{{ record.name }}</span>
+          <Button
+            v-if="previewMimeType(record.name)"
+            type="link"
+            class="file-link"
+            :title="record.name"
+            :disabled="
+              uploading || downloading === `${record.source}:${record.id}`
+            "
+            @click.stop="show(record as ContractFile)"
+          >
+            <span class="file-link-name">{{ record.name }}</span>
+          </Button>
+          <span v-else :title="record.name">{{ record.name }}</span>
           <Tag v-if="record.revision" class="ml-2">
             第 {{ record.revision }} 版
           </Tag>
@@ -606,6 +618,21 @@ const columns = [
 
 .upload-row p {
   margin: 0;
+}
+
+.file-link {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  vertical-align: middle;
+  text-align: left;
+}
+
+.file-link-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .source-cell {

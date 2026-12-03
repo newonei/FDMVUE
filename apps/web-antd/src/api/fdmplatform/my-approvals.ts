@@ -3,11 +3,17 @@ import type {
   DocumentApprovalTarget,
 } from './document-approval';
 
+import type { FdmAiCheckApi } from '#/api/fdmaicheck';
+
 import { requestClient } from '#/api/request';
 
 export type MyApprovalScope = 'COPIED' | 'DONE' | 'INITIATED' | 'TODO';
 
 export interface MyApprovalRow extends DocumentApprovalTarget {
+  aiReview?: null | {
+    counts: Partial<Record<'FAIL' | 'PASS' | 'UNKNOWN' | 'WARN', number>>;
+    state: FdmAiCheckApi.ReviewStatus['state'];
+  };
   approvalId: string;
   canAction: boolean;
   createTime: number;

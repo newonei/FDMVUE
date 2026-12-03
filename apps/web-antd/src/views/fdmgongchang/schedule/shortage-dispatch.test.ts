@@ -91,6 +91,17 @@ function replaceQuantity(stockId: number, value: string) {
   return replaceInput(`#shortage-stock-${stockId}`, value);
 }
 
+function taskRows() {
+  return [...document.querySelectorAll<HTMLTableRowElement>('[aria-label="补产工序清单"] tbody tr[data-row-key]')];
+}
+
+function taskCellText(row: HTMLTableRowElement | undefined, heading: string) {
+  if (!row) return;
+  const headers = row.closest('[aria-label="补产工序清单"]')!.querySelectorAll('thead th');
+  const column = [...headers].findIndex((cell) => cell.textContent === heading);
+  return row.cells[column]?.textContent?.trim();
+}
+
 async function mount() {
   const released = vi.fn();
   const host = document.createElement('div');
@@ -131,7 +142,8 @@ describe('order-line shortage dispatch', () => {
     }));
     const summary = document.querySelector('[aria-label="订单良品缺口"]')!;
     expect(summary.textContent).toContain('双色瑜伽垫');
-    expect(summary.textContent).toContain('良品净缺口12 条');
+    expect(summary.querySelector('th:last-child')?.textContent).toBe('良品净缺口');
+    expect(summary.querySelector('td:last-child')?.textContent).toBe('12 条');
     expect(document.body.textContent).toContain('原任务仍有预留库存');
     expect(document.body.textContent).toMatch(/CUT-4284C.*35 片/s);
     const stock = document.querySelector('[aria-labelledby="shortage-stock-heading"]')!;
@@ -141,16 +153,19 @@ describe('order-line shortage dispatch', () => {
     expect(button('确认下发').disabled).toBe(false);
     expect(api.release).not.toHaveBeenCalled();
 
-    const sequence = [...document.querySelectorAll('[aria-label="补产工序清单"] > li')].map((row) => row.textContent);
+    const headings = [...document.querySelectorAll('[aria-label="补产工序清单"] thead th')].map((cell) => cell.textContent);
+    expect(headings).toEqual(['工序', '层面', '颜色', '本单需用', '预计产出', '预计余料', '产出规格', '领料 / 上游工序', '任务安排']);
+    const rows = taskRows();
+    const sequence = rows.map((row) => row.textContent);
     expect(sequence).toEqual([
       expect.stringContaining('开片'),
       expect.stringContaining('等待开片报出合格批次后领料'),
       expect.stringContaining('等待立切报出合格批次后领料'),
       expect.stringContaining('等待贴合报出合格批次后领料'),
     ]);
-    expect(sequence[0]).toContain('计划产出4 片');
+    expect(taskCellText(rows[0], '预计产出')).toBe('4 片');
     expect(sequence[0]).toContain('批次 板材批次甲');
-    expect(sequence[2]).toContain('计划产出12 条');
+    expect(taskCellText(rows[2], '预计产出')).toBe('12 条');
     const confirm = button('确认下发');
     confirm.click();
     confirm.click();
@@ -228,16 +243,17 @@ describe('order-line shortage dispatch', () => {
       autoReplenish: true, useSuggestedStock: true,
     }));
     expect(button('确认下发').disabled).toBe(false);
-    const sequence = [...document.querySelectorAll('[aria-label="补产工序清单"] > li')].map((row) => row.textContent);
+    const rows = taskRows();
+    const sequence = rows.map((row) => row.textContent);
     expect(sequence).toEqual([
       expect.stringContaining('发泡'),
       expect.stringContaining('等待发泡报出合格批次后领料'),
       expect.stringContaining('等待开片报出合格批次后领料'),
     ]);
-    expect(sequence[0]).toContain('本单需用1 张');
-    expect(sequence[0]).toMatch(/1 锅 ·\s+整锅预计出板 11 张/);
-    expect(sequence[0]).toContain('预计余板 10 张，按实际良品报工后入半成品库存');
-    expect(sequence[1]).toContain('计划产出4 片');
+    expect(taskCellText(rows[0], '本单需用')).toBe('1 张');
+    expect(taskCellText(rows[0], '预计产出')).toBe('11 张1 锅');
+    expect(taskCellText(rows[0], '预计余料')).toBe('10 张按实际良品入库');
+    expect(taskCellText(rows[1], '预计产出')).toBe('4 片');
     await click('确认下发');
     expect(api.release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       productionOrderIds: [orderId], shortageItemId: itemId, stockSelections: [], previewKey: 'shortage-plan-key',
@@ -248,23 +264,29 @@ describe('order-line shortage dispatch', () => {
 
   it('shows whole-board and whole-sheet yields separately from the order use and surplus', async () => {
     const current = plan();
+    const colors = { colorMode: 'DUAL' as const, frontColor: '4114C', frontColorName: '正面紫', backColor: '4284C' };
     api.preview.mockResolvedValueOnce(plan({
       rows: [
-        { ...current.rows[0]!, quantity: '15', orderUseQuantity: '1' },
-        { ...current.rows[1]!, quantity: '30', orderUseQuantity: '1', surplusQuantity: '29' },
-        ...current.rows.slice(2),
+        { ...current.rows[0]!, ...colors, quantity: '15', orderUseQuantity: '1', side: 'FRONT', stageColor: '4114C', stageColorName: '正面紫' },
+        { ...current.rows[1]!, ...colors, quantity: '30', orderUseQuantity: '1', surplusQuantity: '29', side: 'BACK' },
+        { ...current.rows[2]!, ...colors },
+        current.rows[3]!,
       ],
     }));
     await mount();
 
-    const rows = document.querySelectorAll('[aria-label="补产工序清单"] > li');
-    expect(rows[0]?.textContent).toContain('本单需用1 片');
-    expect(rows[0]?.textContent).toMatch(/整板预计开片\s+15 片/);
-    expect(rows[0]?.textContent).not.toContain('预计余片');
-    expect(rows[1]?.textContent).toContain('本单需用1 片');
-    expect(rows[1]?.textContent).toMatch(/整批预计出片\s+30 片/);
-    expect(rows[1]?.textContent).toContain('预计余片 29 片，按实际良品报工后入库存');
-    expect(rows[2]?.textContent).toContain('计划产出12 条');
+    const rows = taskRows();
+    expect(taskCellText(rows[0], '颜色')).toBe('正面紫 (4114C)');
+    expect(taskCellText(rows[0], '本单需用')).toBe('1 片');
+    expect(taskCellText(rows[0], '预计产出')).toBe('15 片整板开片');
+    expect(taskCellText(rows[0], '预计余料')).toBe('—');
+    expect(taskCellText(rows[1], '颜色')).toBe('4284C');
+    expect(taskCellText(rows[1], '本单需用')).toBe('1 片');
+    expect(taskCellText(rows[1], '预计产出')).toBe('30 片整批立切');
+    expect(taskCellText(rows[1], '预计余料')).toBe('29 片按实际良品入库');
+    expect(taskCellText(rows[2], '颜色')).toBe('正面 正面紫 (4114C)反面 4284C');
+    expect(taskCellText(rows[2], '预计产出')).toBe('12 条');
+    expect(taskCellText(rows[3], '颜色')).toBe('—');
   });
 
   it('requires a fresh preview after adjusting a task, then submits the same date, worker and note', async () => {
@@ -277,8 +299,10 @@ describe('order-line shortage dispatch', () => {
     api.release.mockResolvedValue({ scheduleId: 9, tasks: 4, warnings: [] });
     await mount();
 
-    const date = document.querySelector<HTMLInputElement>('[aria-label="20-slice 计划日期"]')!;
-    date.closest('details')!.open = true;
+    const adjust = taskRows()[0]!.querySelector<HTMLButtonElement>('button')!;
+    adjust.click();
+    await flush();
+    expect(adjust.getAttribute('aria-expanded')).toBe('true');
     await replaceInput('[aria-label="20-slice 计划日期"]', '2026-12-03');
     await replaceInput('[aria-label="20-slice 任务备注"]', '反面到料后开工');
     document.querySelector('[aria-label="20-slice 负责人"]')!.closest('.ant-select')!.querySelector('.ant-select-selector')!
@@ -308,6 +332,8 @@ describe('order-line shortage dispatch', () => {
       rows: current.rows.slice(2),
     }));
     await mount();
+    taskRows()[0]!.querySelector<HTMLButtonElement>('button')!.click();
+    await flush();
     await replaceInput('[aria-label="20-slice 任务备注"]', '先开片');
     await replaceInput('#shortage-replenishment-quantity', '4');
 

@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   remainsActionable: vi.fn<() => boolean>(),
+  reviewStatuses: vi.fn(),
 }));
 
 vi.mock('vue-router', () => ({
@@ -30,6 +31,9 @@ vi.mock('vue-router', () => ({
 }));
 vi.mock('#/api/fdmplatform/my-approvals', () => ({
   getMyApprovals: mocks.page,
+}));
+vi.mock('#/api/fdmaicheck', () => ({
+  getAiReviewStatuses: mocks.reviewStatuses,
 }));
 vi.mock('#/api/fdmplatform', () => ({
   getContract: mocks.contract,
@@ -209,16 +213,16 @@ vi.mock('ant-design-vue', () => {
           default: () => [],
         },
         columns: {
-          type: Array as PropType<{ key: string }[]>,
+          type: Array as PropType<{ key: string; title: string }[]>,
           default: () => [],
         },
       },
       setup:
         (props, { slots }) =>
         () =>
-          h(
-            'section',
-            props.dataSource.map((record) =>
+          h('section', [
+            h('header', props.columns.map((column) => column.title).join(' ')),
+            ...props.dataSource.map((record) =>
               h(
                 'div',
                 props.columns.map((column) =>
@@ -226,7 +230,7 @@ vi.mock('ant-design-vue', () => {
                 ),
               ),
             ),
-          ),
+          ]),
     }),
     Tag: block,
   };
@@ -280,6 +284,68 @@ async function click(text: string) {
 }
 
 describe('my approvals', () => {
+  it('shows the approval summary regardless of original document access', async () => {
+    const contract: MyApprovalRow = {
+      ...row('contract-attempt', true),
+      aiReview: {
+        counts: { FAIL: 2, WARN: 1, UNKNOWN: 2, PASS: 7 },
+        state: 'COMPLETED',
+      },
+    };
+    const list: MyApprovalRow[] = [
+      contract,
+      {
+        ...row('receipt-attempt', true),
+        aiReview: { counts: { PASS: 5 }, state: 'RUNNING' },
+        contractId: 'contract-1',
+        docType: 'CUSTOMER_RECEIPT',
+        id: 'receipt-1',
+        title: '测试回款记录',
+      },
+      {
+        ...row('payment-attempt', true),
+        aiReview: { counts: {}, state: 'NOT_REVIEWED' },
+        docType: 'PAYMENT',
+        id: 'payment-1',
+        title: '测试采购付款',
+      },
+      {
+        ...row('expense-attempt', true),
+        aiReview: null,
+        docType: 'REIMBURSEMENT',
+        id: 'expense-1',
+        title: '测试费用报销',
+      },
+    ];
+    mocks.page.mockResolvedValue({ list, partial: false, total: list.length });
+    mocks.contract.mockRejectedValue(new Error('没有读取合同的权限'));
+
+    mountWorkbench();
+
+    await vi.waitFor(() =>
+      expect(
+        root?.querySelectorAll('.ai-review-status')[0]?.textContent,
+      ).toMatch(/不通过 2\s*提醒 1\s*缺资料 2\s*通过 7/),
+    );
+    expect(root?.textContent).toContain('AI 审核');
+    const summaries = root?.querySelectorAll('.ai-review-status');
+    expect(summaries?.[1]?.textContent).toMatch(
+      /不通过 0\s*提醒 0\s*缺资料 0\s*通过 5/,
+    );
+    expect(summaries?.[2]?.textContent).toBe('未审核');
+    expect(summaries?.[3]?.textContent).toBe('读取失败');
+    expect(mocks.reviewStatuses).not.toHaveBeenCalled();
+    expect(mocks.contract).not.toHaveBeenCalled();
+
+    await click(contract.title);
+    await click('打开原单');
+    await vi.waitFor(() =>
+      expect(root?.querySelector('[message="暂时无法打开原单"]')).toBeTruthy(),
+    );
+    expect(mocks.contract).toHaveBeenCalledExactlyOnceWith(contract.id);
+    expect(summaries?.[0]?.textContent).toContain('不通过 2');
+  });
+
   it('filters the workbench by document type and keeps the category when the scope changes', async () => {
     const contract = row('contract-attempt', true);
     const purchase: MyApprovalRow = {

@@ -4,6 +4,7 @@ import type { PropType } from 'vue';
 import type { DocumentKind } from '../documents/model';
 import type { WorkboardLaunch } from './contract-workboard';
 
+import type { getAiCheckResult } from '#/api/fdmaicheck';
 import type { Contract, DocumentRow } from '#/api/fdmplatform';
 
 import {
@@ -23,6 +24,7 @@ import ContractDetail from './ContractDetail.vue';
 
 const mocks = vi.hoisted(() => ({
   activate: vi.fn(),
+  aiCheckResult: vi.fn<typeof getAiCheckResult>(),
   attachments: vi.fn(),
   relatedDocs: vi.fn(),
   summary: vi.fn(),
@@ -40,6 +42,12 @@ const reviewState = reactive({
     { primaryLabel: string; status: string; statusLabel: string }
   >,
 });
+vi.mock('#/api/fdmaicheck', () => ({
+  getAiCheckResult: mocks.aiCheckResult,
+  getAiReviewStatuses: vi.fn().mockResolvedValue({}),
+  handleAiCheckFinding: vi.fn(),
+  recheckAiCheck: vi.fn(),
+}));
 vi.mock('#/api/fdmplatform', () => ({
   contractAction: mocks.activate,
   newIdempotencyKey: () => 'activation-key',
@@ -533,6 +541,12 @@ async function mountDetail() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.aiCheckResult.mockImplementation(async (docType, docId) => ({
+    docId,
+    docType,
+    findings: [],
+    running: false,
+  }));
   mocks.launch = undefined;
   reviewState.busy = false;
   reviewState.loading = false;
@@ -549,6 +563,40 @@ afterEach(() => {
 });
 
 describe('contractDetail workboard integration', () => {
+  it('opens AI checks collapsed and retains manual expansion only while the drawer stays open', async () => {
+    localStorage.setItem('fdmaicheck.expanded.CONTRACT_FOREIGN', '1');
+    disposals.push(() =>
+      localStorage.removeItem('fdmaicheck.expanded.CONTRACT_FOREIGN'),
+    );
+    mocks.aiCheckResult.mockImplementation(async (docType, docId) => ({
+      docId,
+      docType,
+      findings: [],
+      items: [{ checkCode: 'ATTACHMENT', name: '合同附件', source: 'AI' }],
+      running: false,
+    }));
+    const { host, props } = await mountDetail();
+    const checkList = () => host.querySelector('.ai-check-list');
+
+    expect(checkList()).toBeNull();
+    button(host, '展开').click();
+    await nextTick();
+    expect(checkList()).not.toBeNull();
+
+    props.contract = { ...props.contract, version: 2 };
+    await nextTick();
+    await nextTick();
+    expect(checkList()).not.toBeNull();
+
+    props.open = false;
+    await nextTick();
+    props.open = true;
+    await nextTick();
+    await nextTick();
+    expect(button(host, '展开')).toBeTruthy();
+    expect(checkList()).toBeNull();
+  });
+
   it('places attachments and priority documents after the timeline and refreshes the attachment count', async () => {
     mocks.relatedDocs.mockResolvedValue(
       (['requests', 'tasks', 'orders', 'receipts'] as const).map((kind) => ({

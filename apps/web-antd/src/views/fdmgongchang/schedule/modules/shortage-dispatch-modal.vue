@@ -1,15 +1,18 @@
 <script setup lang="ts">
+import type { TableColumnsType } from 'ant-design-vue';
+
 import type { ShortageDispatchSeed } from '../../shared/schedule';
 
 import type { FdmgongchangOrderSplitApi as Api } from '#/api/fdmgongchang/schedule';
 
 import { computed, nextTick, ref, watch } from 'vue';
 
-import { Alert, Button, Input, InputNumber, message, Select, Spin, Tag } from 'ant-design-vue';
+import { Alert, Button, Input, InputNumber, message, Select, Spin, Table, Tag } from 'ant-design-vue';
 
 import { previewOrderSplit, releaseOrderSplit } from '#/api/fdmgongchang/schedule';
 import { newIdempotencyKey } from '#/api/fdmplatform';
 
+import { parameterText } from '../../production-order/manufacturing';
 import { num } from '../../production-order/shared';
 import { businessError } from '../../shared/business-error';
 import FactoryDialog from '../../shared/factory-dialog.vue';
@@ -25,6 +28,7 @@ const picks = ref<Record<number, number>>({});
 const useSuggestedStock = ref(true);
 const replenishmentQuantity = ref<number>();
 const taskAdjustments = ref<Record<string, Api.TaskAdjustment>>({});
+const expandedTaskKeys = ref<string[]>([]);
 const inputsChanged = ref(false);
 const stale = ref(false);
 const adjustmentNotice = ref('');
@@ -46,7 +50,7 @@ const productCode = computed(() => line.value?.productCode || props.seed.product
 const unit = computed(() => line.value?.orderUnit || props.seed.unit || '成品');
 const candidates = computed(() => (preview.value?.stockCandidates ?? []).filter((stock) =>
   stock.itemId === props.seed.itemId && !stock.deliverable));
-const groups = computed(() => [
+const stockRows = computed(() => [
   {
     title: '可接做的半成品',
     candidates: candidates.value.filter((stock) => !['BOARD', 'CUT', 'SHEET'].includes(stock.stage)),
@@ -60,7 +64,43 @@ const groups = computed(() => [
     title: '匹配板材',
     candidates: candidates.value.filter((stock) => stock.stage === 'BOARD'),
   },
-].filter((group) => group.candidates.length > 0));
+].flatMap(({ title, candidates }) => candidates.map((stock) => ({ ...stock, group: title }))));
+const stockColumns: TableColumnsType<Api.StockCandidate & { group: string }> = [
+  { key: 'material', title: '物料类别', width: 142 },
+  { key: 'batch', title: '库存批次 / 物料编码' },
+  { key: 'location', title: '仓库 / 层面', width: 150 },
+  { key: 'process', title: '接做工序', width: 96 },
+  { key: 'available', title: '可用量', width: 88 },
+  { key: 'planned', title: '计划用量', width: 136 },
+];
+const taskColumns: TableColumnsType<Api.Row> = [
+  { key: 'process', title: '工序', width: 82 },
+  { key: 'layer', title: '层面', width: 86 },
+  { key: 'color', title: '颜色', width: 128 },
+  { key: 'orderUse', title: '本单需用', width: 88 },
+  { key: 'yield', title: '预计产出', width: 130 },
+  { key: 'surplus', title: '预计余料', width: 124 },
+  { key: 'output', title: '产出规格', width: 186 },
+  { key: 'inputs', title: '领料 / 上游工序' },
+  { key: 'schedule', title: '任务安排', width: 142 },
+];
+const taskRows = computed(() => (preview.value?.rows ?? []).map((row) => {
+  const mix = row.process === 'MIX' ? row.output?.mixPlan : undefined;
+  const recipeBatches = mix ? row.output?.recipeBatches : undefined;
+  const surplus = row.surplusQuantity ?? mix?.surplusBoards;
+  let yieldNote: string | undefined;
+  if (recipeBatches !== null && recipeBatches !== undefined) yieldNote = quantityText(recipeBatches, '锅');
+  else if (row.orderUseQuantity !== null && row.orderUseQuantity !== undefined)
+    yieldNote = row.process === 'SLICE' ? '整板开片' : '整批立切';
+  return {
+    ...row,
+    colors: taskColors(row),
+    orderUse: quantityText(row.orderUseQuantity ?? (mix ? row.quantity : undefined), row.unit),
+    expectedYield: quantityText(mix ? mix.wholeBatchBoards : row.quantity, row.unit),
+    yieldNote,
+    surplus: num(surplus) > 0 ? quantityText(surplus, row.unit) : undefined,
+  };
+}));
 const busy = computed(() => loading.value || previewing.value || submitting.value);
 const selection = computed<Api.StockSelection[]>(() => Object.entries(picks.value)
   .filter(([, quantity]) => quantity !== 0)
@@ -83,6 +123,26 @@ const stageUnits: Record<string, string> = { BOARD: '张', CUT: '片', EMBOSSED:
 
 function processLabel(process: string) {
   return PROCESS_LABELS[process] || process;
+}
+
+function taskColors(row: Api.Row) {
+  if (row.stageColor?.trim()) return [parameterText(row.stageColor, row.stageColorName)];
+  if (row.side === 'BACK') return [parameterText(row.backColor, row.backColorName)];
+  if (row.side === 'FRONT' || row.colorMode === 'SINGLE') return [parameterText(row.frontColor, row.frontColorName)];
+  if (row.process && row.colorMode === 'DUAL') {
+    return [`正面 ${parameterText(row.frontColor, row.frontColorName)}`, `反面 ${parameterText(row.backColor, row.backColorName)}`];
+  }
+  return ['—'];
+}
+
+function quantityText(quantity: Api.Row['quantity'], unit: Api.Row['unit']) {
+  return quantity === null || quantity === undefined ? '—' : [formatQty(quantity), unit].filter(Boolean).join(' ');
+}
+
+function toggleTask(rowKey: string) {
+  expandedTaskKeys.value = expandedTaskKeys.value.includes(rowKey)
+    ? expandedTaskKeys.value.filter((key) => key !== rowKey)
+    : [...expandedTaskKeys.value, rowKey];
 }
 
 function invalidatePlan(planningInputs = false) {
@@ -155,6 +215,7 @@ async function load() {
   useSuggestedStock.value = true;
   replenishmentQuantity.value = undefined;
   taskAdjustments.value = {};
+  expandedTaskKeys.value = [];
   inputsChanged.value = false;
   adjustmentNotice.value = '';
   loadError.value = '';
@@ -203,6 +264,8 @@ async function requestPlan(current: number) {
       : '工序方案已变更，已取消原方案中不再需要的工序调整。';
   }
   preview.value = result;
+  expandedTaskKeys.value = expandedTaskKeys.value.filter((key) =>
+    result.rows.some((row) => row.rowKey === key && row.status === 'READY' && row.process));
   if (useSuggestedStock.value) showSuggestions(result);
   stale.value = false;
   inputsChanged.value = false;
@@ -279,27 +342,29 @@ async function release() {
         <template #action><Button @click="load">重试</Button></template>
       </Alert>
       <template v-else-if="preview">
-        <section v-if="shortage" class="rounded-lg border border-border bg-muted/30 p-4" aria-label="订单良品缺口">
+        <section v-if="shortage" aria-label="订单良品缺口">
           <h3 class="m-0 break-words text-base font-semibold">{{ productName }}</h3>
           <p v-if="productCode" class="mb-0 mt-1 break-words text-sm text-muted-foreground">{{ productCode }}</p>
-          <dl class="mb-0 mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div class="rounded-md border border-border bg-card p-2 sm:p-3">
-              <dt class="text-sm text-muted-foreground">订单应交</dt>
-              <dd class="m-0 mt-1 text-base font-semibold tabular-nums">{{ formatQty(shortage.orderQuantity) }} {{ unit }}</dd>
-            </div>
-            <div class="rounded-md border border-border bg-card p-2 sm:p-3">
-              <dt class="text-sm text-muted-foreground">已达成良品</dt>
-              <dd class="m-0 mt-1 text-base font-semibold tabular-nums">{{ formatQty(shortage.fulfilledGoodQuantity) }} {{ unit }}</dd>
-            </div>
-            <div class="rounded-md border border-border bg-card p-2 sm:p-3">
-              <dt class="text-sm text-muted-foreground">在制预计覆盖</dt>
-              <dd class="m-0 mt-1 text-base font-semibold tabular-nums">{{ formatQty(shortage.pendingGoodQuantity) }} {{ unit }}</dd>
-            </div>
-            <div class="rounded-md border border-warning/30 bg-warning/10 p-2 sm:p-3">
-              <dt class="text-sm font-semibold">良品净缺口</dt>
-              <dd class="m-0 mt-1 text-base font-bold tabular-nums">{{ formatQty(shortage.netGoodShortage) }} {{ unit }}</dd>
-            </div>
-          </dl>
+          <div class="mt-3 overflow-x-auto rounded-md border border-border">
+            <table aria-label="良品数量汇总" class="w-full min-w-[26rem] table-fixed border-collapse whitespace-nowrap text-left text-sm">
+              <thead class="border-b border-border bg-muted/40">
+                <tr>
+                  <th class="px-2 py-2 sm:px-3" scope="col">订单应交</th>
+                  <th class="border-l border-border px-2 py-2 sm:px-3" scope="col">已达成良品</th>
+                  <th class="border-l border-border px-2 py-2 sm:px-3" scope="col">在制预计覆盖</th>
+                  <th class="border-l border-border px-2 py-2 sm:px-3" scope="col">良品净缺口</th>
+                </tr>
+              </thead>
+              <tbody class="font-semibold tabular-nums">
+                <tr>
+                  <td class="px-2 py-2 sm:px-3">{{ quantityText(shortage.orderQuantity, unit) }}</td>
+                  <td class="border-l border-border px-2 py-2 sm:px-3">{{ quantityText(shortage.fulfilledGoodQuantity, unit) }}</td>
+                  <td class="border-l border-border px-2 py-2 sm:px-3">{{ quantityText(shortage.pendingGoodQuantity, unit) }}</td>
+                  <td class="border-l border-border bg-warning/10 px-2 py-2 sm:px-3">{{ quantityText(shortage.netGoodShortage, unit) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </section>
         <Alert v-if="shortage && !hasShortage" message="这条明细已无需要补单的良品缺口。" show-icon type="success" />
         <Alert v-else-if="!shortage" message="暂时无法核算这条订单明细的良品缺口。" show-icon type="warning">
@@ -346,42 +411,41 @@ async function release() {
               <p class="m-0 text-sm text-muted-foreground">核对批次并填写计划用量。留空或填 0 表示本次不用。</p>
               <Button v-if="!useSuggestedStock" :disabled="busy || invalidQuantity" @click="applySuggestions">恢复自动选料</Button>
             </div>
-            <div class="grid items-start gap-3 lg:grid-cols-2" aria-labelledby="shortage-stock-heading">
-              <section v-for="group in groups" :key="group.title" class="rounded-lg border border-border">
-                <h4 class="m-0 rounded-t-lg bg-muted/35 px-4 py-3 text-sm font-semibold">{{ group.title }}</h4>
-                <ul class="m-0 max-h-72 list-none divide-y divide-border overflow-auto p-0">
-                  <li v-for="stock in group.candidates" :key="stock.stockId" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
-                    <div class="min-w-0 break-words">
-                      <div class="font-medium">{{ stock.stageLabel }} · {{ stock.batchNo || stock.itemCode }}</div>
-                      <div class="mt-1 text-sm text-muted-foreground">
-                        {{ [stock.batchNo && stock.itemCode, stock.location, stock.side && sideLabels[stock.side]].filter(Boolean).join(' · ') }}
-                      </div>
-                      <div class="mt-1 text-sm text-muted-foreground">
-                        可用 {{ formatQty(stock.available) }} {{ stock.unit }}
-                        <template v-if="stock.startProcessLabel || stock.startProcess">
-                          · 从{{ stock.startProcessLabel || processLabel(stock.startProcess!) }}接做
-                        </template>
-                      </div>
-                    </div>
-                    <div class="flex items-center gap-2">
-                      <label :for="`shortage-stock-${stock.stockId}`" class="text-sm">拟用</label>
-                      <InputNumber
-                        :id="`shortage-stock-${stock.stockId}`"
-                        :aria-label="`${stock.batchNo || stock.itemCode} 计划用量`"
-                        :disabled="busy"
-                        :max="num(stock.available)"
-                        :min="0"
-                        :precision="0"
-                        :value="picks[stock.stockId] || undefined"
-                        class="w-24"
-                        placeholder="0"
-                        @update:value="(value) => changeQuantity(stock.stockId, value ?? null)"
-                      />
-                      <span>{{ stock.unit }}</span>
-                    </div>
-                  </li>
-                </ul>
-              </section>
+            <div aria-labelledby="shortage-stock-heading" role="region">
+              <Table :columns="stockColumns" :data-source="stockRows" :pagination="false" :scroll="{ x: 840, y: 288 }" bordered row-key="stockId" size="small">
+                <template #bodyCell="{ column, record: stock }">
+                  <template v-if="column.key === 'material'">
+                    <div class="font-medium">{{ stock.group }}</div>
+                    <div class="text-xs text-muted-foreground">{{ stock.stageLabel }}</div>
+                  </template>
+                  <template v-else-if="column.key === 'batch'">
+                    <div class="break-words">{{ stock.batchNo || stock.itemCode }}</div>
+                    <div v-if="stock.batchNo && stock.batchNo !== stock.itemCode" class="break-words text-xs text-muted-foreground">{{ stock.itemCode }}</div>
+                  </template>
+                  <template v-else-if="column.key === 'location'">
+                    {{ [stock.location, stock.side && sideLabels[stock.side as keyof typeof sideLabels]].filter(Boolean).join(' · ') || '—' }}
+                  </template>
+                  <template v-else-if="column.key === 'process'">
+                    {{ stock.startProcessLabel || (stock.startProcess && processLabel(stock.startProcess)) || '—' }}
+                  </template>
+                  <template v-else-if="column.key === 'available'">{{ quantityText(stock.available, stock.unit) }}</template>
+                  <div v-else-if="column.key === 'planned'" class="flex items-center gap-2">
+                    <InputNumber
+                      :id="`shortage-stock-${stock.stockId}`"
+                      :aria-label="`${stock.batchNo || stock.itemCode} 计划用量`"
+                      :disabled="busy"
+                      :max="num(stock.available)"
+                      :min="0"
+                      :precision="0"
+                      :value="picks[stock.stockId] || undefined"
+                      class="w-24"
+                      placeholder="0"
+                      @update:value="(value) => changeQuantity(stock.stockId, value ?? null)"
+                    />
+                    <span>{{ stock.unit }}</span>
+                  </div>
+                </template>
+              </Table>
             </div>
           </details>
           <Alert v-if="invalidStock" message="部分批次可用量已变化，或所填数量无效。请核对用量后再预览。" show-icon type="warning">
@@ -412,65 +476,89 @@ async function release() {
                 <span v-if="stock.side"> · {{ sideLabels[stock.side] }}</span>
               </dd>
             </dl>
-            <ol v-if="preview.rows.length" aria-label="补产工序清单" class="m-0 list-none divide-y divide-border rounded-lg border border-border p-0">
-              <li
-                v-for="row in preview.rows"
-                :key="row.rowKey"
-                class="grid gap-2 px-4 py-3 md:grid-cols-[minmax(10rem,0.7fr)_minmax(8rem,0.45fr)_minmax(0,2fr)]"
+            <div v-if="taskRows.length" aria-label="补产工序清单" role="region">
+              <Table
+                :columns="taskColumns"
+                :data-source="taskRows"
+                :expanded-row-keys="inputsChanged ? [] : expandedTaskKeys"
+                :pagination="false"
+                :scroll="{ x: 1200 }"
+                :show-expand-column="false"
+                bordered
+                row-key="rowKey"
+                size="small"
               >
-                <div>
-                  <div class="flex flex-wrap items-center gap-2 font-semibold">
-                    <span>{{ row.processLabel || (row.process && processLabel(row.process)) || '订单明细' }}</span>
-                    <Tag v-if="row.side" class="m-0">{{ sideLabels[row.side] }}</Tag>
-                  </div>
-                  <div v-if="row.reason" class="mt-1 text-sm text-muted-foreground">{{ row.reason }}</div>
-                </div>
-                <div v-if="row.quantity != null" class="tabular-nums">
-                  <span class="text-sm text-muted-foreground">{{ row.orderUseQuantity != null || (row.process === 'MIX' && row.output?.mixPlan) ? '本单需用' : '计划产出' }}</span>
-                  <b class="ml-2 text-base">{{ formatQty(row.orderUseQuantity ?? row.quantity) }} {{ row.unit }}</b>
-                  <template v-if="row.orderUseQuantity != null">
-                    <p class="mb-0 mt-1 text-sm text-muted-foreground">
-                      {{ row.process === 'SLICE' ? '整板预计开片' : '整批预计出片' }}
-                      {{ formatQty(row.quantity) }} {{ row.unit }}
-                    </p>
-                    <p v-if="num(row.surplusQuantity) > 0" class="mb-0 mt-1 text-sm text-muted-foreground">
-                      预计余片 {{ formatQty(row.surplusQuantity) }} {{ row.unit }}，按实际良品报工后入库存
-                    </p>
+                <template #bodyCell="{ column, record: row }">
+                  <template v-if="column.key === 'process'">
+                    <span class="font-semibold">{{ row.processLabel || (row.process && processLabel(row.process)) || '订单明细' }}</span>
                   </template>
-                  <template v-else-if="row.process === 'MIX' && row.output?.mixPlan">
-                    <p v-if="row.output.mixPlan.wholeBatchBoards != null" class="mb-0 mt-1 text-sm text-muted-foreground">
-                      <template v-if="row.output.recipeBatches != null">{{ formatQty(row.output.recipeBatches) }} 锅 · </template>
-                      整锅预计出板 {{ formatQty(row.output.mixPlan.wholeBatchBoards) }} 张
-                    </p>
-                    <p v-if="num(row.output.mixPlan.surplusBoards) > 0" class="mb-0 mt-1 text-sm text-muted-foreground">
-                      预计余板 {{ formatQty(row.output.mixPlan.surplusBoards) }} 张，按实际良品报工后入半成品库存
-                    </p>
+                  <template v-else-if="column.key === 'layer'">
+                    <Tag v-if="row.side" class="m-0">{{ sideLabels[row.side as keyof typeof sideLabels] }}</Tag>
+                    <span v-else>—</span>
                   </template>
-                  <p v-if="row.output" class="mb-0 mt-1 break-words text-sm text-muted-foreground">
-                    {{ materialText({ ...row.output, quantity: undefined }) }}
-                  </p>
-                </div>
-                <ul v-if="row.inputs.length || row.upstreamProcesses.length" class="m-0 list-none space-y-1 break-words p-0 text-sm">
-                  <li v-for="(input, index) in row.inputs" :key="index">
-                    <span class="font-medium">{{ input.plannedStockId ? '选定库存' : input.requiresUpstreamBatch ? '待上道合格批次' : '计划领料' }}</span>
-                    {{ materialText(input) }}
-                    <span v-if="input.plannedBatchNo" class="text-muted-foreground"> · 批次 {{ input.plannedBatchNo }}</span>
-                  </li>
-                  <li v-if="row.upstreamProcesses.length" class="font-medium text-primary">
-                    等待{{ row.upstreamProcesses.map(processLabel).join('、') }}报出合格批次后领料
-                  </li>
-                </ul>
-                <details
-                  v-if="row.status === 'READY' && row.process && !inputsChanged"
-                  class="text-sm md:col-span-3"
-                >
-                  <summary class="cursor-pointer text-primary">
-                    调整任务
-                    <span class="ml-1 text-muted-foreground">
-                      · {{ taskDraft(row).workDate || '未定日期' }} · {{ workerSummary(row) }}
-                    </span>
-                  </summary>
-                  <div class="mt-2 grid gap-3 rounded-md bg-muted/30 p-3 md:grid-cols-[minmax(9rem,1fr)_minmax(12rem,1.3fr)_minmax(12rem,1.5fr)]">
+                  <template v-else-if="column.key === 'color'">
+                    <div v-for="color in row.colors" :key="color" class="break-words">{{ color }}</div>
+                  </template>
+                  <template v-else-if="column.key === 'orderUse'">
+                    <span class="whitespace-nowrap font-medium tabular-nums">{{ row.orderUse }}</span>
+                  </template>
+                  <template v-else-if="column.key === 'yield'">
+                    <div class="whitespace-nowrap font-medium tabular-nums">
+                      {{ row.expectedYield }}
+                    </div>
+                    <div v-if="row.yieldNote" class="text-xs text-muted-foreground">{{ row.yieldNote }}</div>
+                  </template>
+                  <template v-else-if="column.key === 'surplus'">
+                    <template v-if="row.surplus">
+                      <div class="whitespace-nowrap font-medium tabular-nums">{{ row.surplus }}</div>
+                      <div class="text-xs text-muted-foreground">按实际良品入库</div>
+                    </template>
+                    <span v-else>—</span>
+                  </template>
+                  <template v-else-if="column.key === 'output'">
+                    <div class="break-words text-xs">{{ row.output ? materialText({ ...row.output, quantity: undefined }) : '—' }}</div>
+                  </template>
+                  <template v-else-if="column.key === 'inputs'">
+                    <component
+                      :is="row.process === 'MIX' && row.inputs.length > 3 ? 'details' : 'div'"
+                      v-if="row.inputs.length"
+                    >
+                      <summary v-if="row.process === 'MIX' && row.inputs.length > 3" class="cursor-pointer text-primary">
+                        查看 {{ row.inputs.length }} 项领料
+                      </summary>
+                      <ul class="m-0 list-none space-y-1 break-words p-0 text-xs">
+                        <li v-for="(input, index) in row.inputs" :key="index">
+                          <span class="font-medium">{{ input.plannedStockId ? '选定库存' : input.requiresUpstreamBatch ? '待上道合格批次' : '计划领料' }}</span>
+                          {{ materialText(input) }}
+                          <span v-if="input.plannedBatchNo" class="text-muted-foreground"> · 批次 {{ input.plannedBatchNo }}</span>
+                        </li>
+                      </ul>
+                    </component>
+                    <div v-if="row.upstreamProcesses.length" class="text-xs font-medium text-primary" :class="{ 'mt-1': row.inputs.length }">
+                      等待{{ row.upstreamProcesses.map(processLabel).join('、') }}报出合格批次后领料
+                    </div>
+                    <span v-if="!row.inputs.length && !row.upstreamProcesses.length">—</span>
+                  </template>
+                  <template v-else-if="column.key === 'schedule'">
+                    <template v-if="row.status === 'READY' && row.process">
+                      <div class="break-words text-xs text-muted-foreground">{{ taskDraft(row as Api.Row).workDate || '未定日期' }} · {{ workerSummary(row as Api.Row) }}</div>
+                      <Button
+                        v-if="!inputsChanged"
+                        :aria-expanded="expandedTaskKeys.includes(row.rowKey)"
+                        class="!px-0"
+                        size="small"
+                        type="link"
+                        @click="toggleTask(row.rowKey)"
+                      >
+                        {{ expandedTaskKeys.includes(row.rowKey) ? '收起调整' : '调整任务' }}
+                      </Button>
+                    </template>
+                    <div v-if="row.reason" class="break-words text-xs text-muted-foreground">{{ row.reason }}</div>
+                    <span v-else-if="row.status !== 'READY' || !row.process">{{ row.status === 'DONE' ? '无需下发' : '待核对' }}</span>
+                  </template>
+                </template>
+                <template #expandedRowRender="{ record: row }">
+                  <div v-if="!inputsChanged" class="grid max-w-3xl gap-3 text-sm sm:grid-cols-3">
                     <label class="block">
                       <span class="mb-1 block">计划日期</span>
                       <Input
@@ -507,9 +595,9 @@ async function release() {
                       />
                     </label>
                   </div>
-                </details>
-              </li>
-            </ol>
+                </template>
+              </Table>
+            </div>
             <Alert v-if="preview.warnings.length" message="开工前核对" show-icon type="info">
               <template #description>
                 <ul class="m-0 list-disc pl-5"><li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li></ul>
