@@ -11,6 +11,7 @@ import { Button, Form, FormItem, Input, message, Upload } from 'ant-design-vue';
 
 import {
   deleteMailMessage,
+  downloadMailMessageAttachment,
   getMailMessageCompose,
   saveMailMessageDraft,
   sendMailMessage,
@@ -20,6 +21,7 @@ import {
   FILE_PASTE_HINT,
   takePastedFiles,
 } from '#/components/upload/clipboard-files';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 import MailAddressSelect from '#/views/oa/mail/account/components/address-select.vue';
 
 /** 写信表单 */
@@ -34,6 +36,9 @@ type MailAttachment = UploadFile & { pastedFile?: File };
 const formLoading = ref(false); // 表单提交中
 const fileList = ref<MailAttachment[]>([]); // 本次新增附件
 const formData = ref<OaMailMessageApi.MailMessage>({ ...props.data }); // 表单数据
+const attachmentMessageId = computed(
+  () => formData.value.draftId ?? formData.value.sourceId,
+);
 let pastedAttachmentSequence = 0;
 
 // 正文字数（不计空白字符）
@@ -187,10 +192,23 @@ async function handleClose() {
         >
           <div
             v-for="attachment in formData.attachments"
-            :key="attachment.part"
+            :key="`${attachmentMessageId}:${attachment.part}`"
             class="mb-2 flex items-center gap-2"
           >
-            <span>{{ attachment.name }}</span>
+            <FilePreviewButton
+              v-if="attachmentMessageId"
+              :load="
+                () =>
+                  downloadMailMessageAttachment(
+                    attachmentMessageId!,
+                    attachment.part,
+                  )
+              "
+              :name="attachment.name"
+              show-name
+              size="small"
+            />
+            <span v-else>{{ attachment.name }}</span>
             <Button
               danger
               :disabled="formLoading"
@@ -201,10 +219,36 @@ async function handleClose() {
               移除
             </Button>
           </div>
+          <div
+            v-for="attachment in fileList"
+            :key="attachment.uid"
+            class="mb-2 flex items-center gap-2"
+          >
+            <FilePreviewButton
+              :file="attachment.pastedFile ?? attachment.originFileObj"
+              :name="attachment.name"
+              show-name
+              size="small"
+            />
+            <Button
+              danger
+              :disabled="formLoading"
+              size="small"
+              type="link"
+              @click="
+                fileList = fileList.filter(
+                  (item) => item.uid !== attachment.uid,
+                )
+              "
+            >
+              移除
+            </Button>
+          </div>
           <Upload
             v-model:file-list="fileList"
             :before-upload="() => false"
             :disabled="formLoading"
+            :show-upload-list="false"
             multiple
           >
             <Button :disabled="formLoading">添加附件</Button>

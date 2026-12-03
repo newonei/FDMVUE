@@ -293,13 +293,13 @@ it('confirms deletion of the permitted file and refreshes its attachment list', 
 });
 
 describe('attachment transfers', () => {
-  it('shows preview progress and passes the original blob and file name to the preview', async () => {
+  it('opens preview from the attachment name and shows read progress', async () => {
     const read = Promise.withResolvers<Blob>();
     mocks.downloadAttachment.mockReturnValueOnce(read.promise);
     const { host } = await mount();
     const row = attachmentRow(host, quote);
 
-    clickRowAction(row, '预览');
+    clickRowAction(row, quote.name);
     await nextTick();
     expect(mocks.downloadAttachment).toHaveBeenCalledExactlyOnceWith(
       'contract-1',

@@ -9,6 +9,8 @@ import {
 } from '../../../api/fdmplatform/submission-files';
 import CreationAttachments from './CreationAttachments.vue';
 
+const showPreview = vi.hoisted(() => vi.fn());
+
 vi.mock(
   '#/api/fdmplatform/submission-files',
   () => import('../../../api/fdmplatform/submission-files'),
@@ -18,7 +20,12 @@ vi.mock('./attachment-preview', () => ({
   previewMimeType: () => undefined,
 }));
 vi.mock('./AttachmentPreview.vue', () => ({
-  default: defineComponent({ render: () => null }),
+  default: defineComponent({
+    setup: (_, { expose }) => {
+      expose({ show: showPreview });
+      return () => null;
+    },
+  }),
 }));
 vi.mock('./RenameFileDialog.vue', () => ({
   default: defineComponent({ render: () => null }),
@@ -45,12 +52,19 @@ vi.mock('ant-design-vue', () => {
     Space: Wrap,
     Table: defineComponent({
       props: ['dataSource'],
-      setup: (props) => () =>
-        h(
-          'ul',
-          { 'aria-label': '已选附件' },
-          props.dataSource.map((file: { name: string }) => h('li', file.name)),
-        ),
+      setup:
+        (props, { slots }) =>
+        () =>
+          h(
+            'ul',
+            { 'aria-label': '已选附件' },
+            props.dataSource.map((file: { name: string }) =>
+              h(
+                'li',
+                slots.bodyCell?.({ column: { key: 'name' }, record: file }),
+              ),
+            ),
+          ),
     }),
     Tag: Wrap,
   };
@@ -116,6 +130,15 @@ async function addFiles(
 }
 
 describe('creation attachment formats', () => {
+  it('previews a pending file directly from its name', async () => {
+    const file = new File(['PDF'], '待保存单据.pdf', {
+      type: 'application/pdf',
+    });
+    const { host } = await mount([file]);
+    host.querySelector<HTMLButtonElement>('.file-name')!.click();
+    expect(showPreview).toHaveBeenCalledExactlyOnceWith(file, file.name);
+  });
+
   it.each(['choose', 'drop'] as const)(
     'accepts AI and common archives via %s and shows the shared format hint',
     async (method) => {

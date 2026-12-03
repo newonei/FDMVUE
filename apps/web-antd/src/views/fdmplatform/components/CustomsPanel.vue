@@ -82,7 +82,9 @@ import RelatedLink from '../documents/RelatedLink.vue';
 import { useOwnedRoute } from '../documents/useOwnedRoute';
 import { useRouteOwner } from '../documents/useRouteOwner';
 import { currencyOptions } from '../products/model';
+import { previewMimeType } from './attachment-preview';
 import AttachmentActions from './AttachmentActions.vue';
+import AttachmentPreview from './AttachmentPreview.vue';
 import CreationAttachments from './CreationAttachments.vue';
 import CustomsEditor from './CustomsEditor.vue';
 
@@ -175,17 +177,14 @@ const expenseRate = ref('');
 const expenseQuantity = ref('');
 const expenseTax = ref('');
 const expenseIncludes = ref<string[]>([]);
-const previewOpen = ref(false);
-const previewUrl = ref('');
-const previewName = ref('');
-const previewImage = ref(false);
+const attachmentPreview = ref<InstanceType<typeof AttachmentPreview>>();
 const nestedBusy = computed(
   () =>
     saving.value ||
     uploading.value ||
     editorOpen.value ||
     actionOpen.value ||
-    previewOpen.value,
+    attachmentPreview.value?.open === true,
 );
 watch(
   () => nestedBusy.value || detailOpen.value,
@@ -653,22 +652,34 @@ async function upload() {
     uploading.value = false;
   }
 }
-async function download(file: CustomsFile) {
-  if (!selected.value) return;
+async function transfer(file: CustomsFile, action: 'download' | 'preview') {
+  const batchId = selected.value?.id;
+  if (!batchId || downloading.value) return;
+  if (action === 'preview' && !previewMimeType(file.name)) {
+    attachmentPreview.value?.show(undefined, file.name, () =>
+      transfer(file, 'download'),
+    );
+    return;
+  }
   downloading.value = file.id;
   try {
-    const blob = await downloadCustomsFile(selected.value.id, file.id);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = file.name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    const blob = await downloadCustomsFile(batchId, file.id);
+    if (!detailOpen.value || selected.value?.id !== batchId) return;
+    if (action === 'preview') attachmentPreview.value?.show(blob, file.name);
+    else saveFile(blob, file.name);
   } catch (error) {
-    detailError.value = errorText(error);
+    if (selected.value?.id === batchId) detailError.value = errorText(error);
   } finally {
     downloading.value = '';
   }
+}
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 async function removeAttachment(file: CustomsFile) {
   if (!selected.value || saving.value || uploading.value) {
@@ -693,27 +704,6 @@ function replace(file: CustomsFile) {
   uploadCategory.value = file.category;
   activeDetailTab.value = 'files';
   fileInput.value?.click();
-}
-function previewable(file: CustomsFile) {
-  return /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
-}
-async function preview(file: CustomsFile) {
-  if (!selected.value) return;
-  downloading.value = file.id;
-  try {
-    const blob = await downloadCustomsFile(selected.value.id, file.id);
-    if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
-    previewImage.value = !/\.pdf$/i.test(file.name);
-    previewUrl.value = URL.createObjectURL(
-      previewImage.value ? blob : new Blob([blob], { type: 'application/pdf' }),
-    );
-    previewName.value = file.name;
-    previewOpen.value = true;
-  } catch (error) {
-    detailError.value = errorText(error);
-  } finally {
-    downloading.value = '';
-  }
 }
 function registerExpense(expense: CustomsExpense) {
   beginAction('REGISTER_COST', { id: expense.id });
@@ -775,17 +765,13 @@ watch(
   },
   { immediate: true },
 );
-watch(previewOpen, (open) => {
-  if (!open && previewUrl.value) {
-    URL.revokeObjectURL(previewUrl.value);
-    previewUrl.value = '';
-  }
-});
+watch([detailOpen, () => selected.value?.id], () =>
+  attachmentPreview.value?.close(),
+);
 onBeforeUnmount(() => {
   loadSequence++;
   detailSequence++;
   emit('busy', false);
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
 });
 </script>
 
@@ -1130,7 +1116,16 @@ onBeforeUnmount(() => {
             >
               <template #bodyCell="{ column, record }">
                 <div v-if="column.key === 'file'">
-                  {{ record.name }}
+                  <Button
+                    type="link"
+                    class="customs-name"
+                    :title="record.name"
+                    :disabled="saving || uploading || !!downloading"
+                    :loading="downloading === record.id"
+                    @click.stop="transfer(record as CustomsFile, 'preview')"
+                  >
+                    {{ record.name }}
+                  </Button>
                   <div class="customs-muted">
                     {{ customsLabel(record.category) }} ·
                     {{ (record.size / 1024).toFixed(1) }} KB
@@ -1150,11 +1145,13 @@ onBeforeUnmount(() => {
                     :name="record.name"
                     :context-key="selected.id"
                     :loading="downloading === record.id"
-                    :disabled="saving || uploading"
-                    :download="() => download(record as CustomsFile)"
+                    :disabled="saving || uploading || !!downloading"
+                    :download="
+                      () => transfer(record as CustomsFile, 'download')
+                    "
                     :preview="
-                      previewable(record as CustomsFile)
-                        ? () => preview(record as CustomsFile)
+                      previewMimeType(record.name)
+                        ? () => transfer(record as CustomsFile, 'preview')
                         : undefined
                     "
                     :remove="
@@ -1498,24 +1495,7 @@ onBeforeUnmount(() => {
         :disabled="saving"
       />
     </Modal>
-    <Modal
-      v-model:open="previewOpen"
-      :title="previewName"
-      :footer="null"
-      width="min(1000px, 95vw)"
-    >
-      <img
-        v-if="previewImage"
-        :src="previewUrl"
-        :alt="previewName"
-        class="customs-preview-image"
-      /><iframe
-        v-else-if="previewUrl"
-        :src="previewUrl"
-        :title="previewName"
-        class="customs-preview-pdf"
-      ></iframe>
-    </Modal>
+    <AttachmentPreview ref="attachmentPreview" @download="saveFile" />
   </div>
 </template>
 
@@ -1568,17 +1548,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 12px;
   margin-bottom: 20px;
-}
-
-.customs-preview-image {
-  max-width: 100%;
-  height: auto;
-}
-
-.customs-preview-pdf {
-  width: 100%;
-  height: 70vh;
-  border: 0;
 }
 
 @media (max-width: 640px) {

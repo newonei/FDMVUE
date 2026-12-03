@@ -161,11 +161,18 @@ async function download(file: ProductAttachment) {
         <input
           ref="fileInput"
           type="file"
+          hidden
           aria-label="选择产品标准资料"
           :disabled="uploading"
           @change="chooseFile"
-          @paste="pasteFile"
         />
+        <Button
+          :disabled="uploading"
+          @click="fileInput?.click()"
+          @paste="pasteFile"
+        >
+          {{ selectedFile ? '重新选择资料' : '选择资料' }}
+        </Button>
         <span
           :tabindex="uploading ? undefined : 0"
           class="text-muted-foreground text-xs"
@@ -173,9 +180,13 @@ async function download(file: ProductAttachment) {
         >
           {{ FILE_PASTE_HINT }}
         </span>
-        <span v-if="selectedFile && !fileInput?.files?.length">
-          已选择 {{ selectedFile.name }}
-        </span>
+        <FilePreviewButton
+          v-if="selectedFile"
+          show-name
+          :name="selectedFile.name"
+          :file="selectedFile"
+          :disabled="uploading"
+        />
         <Button :loading="uploading" :disabled="!selectedFile" @click="upload">
           上传标准资料
         </Button>
@@ -195,8 +206,16 @@ async function download(file: ProductAttachment) {
       ]"
     >
       <template #bodyCell="{ column, record }">
+        <FilePreviewButton
+          v-if="column.dataIndex === 'name'"
+          show-name
+          :name="record.name"
+          :load="
+            () => downloadProductAttachment(companyId, productId, record.id)
+          "
+        />
         <Tag
-          v-if="column.key === 'revision'"
+          v-else-if="column.key === 'revision'"
           :color="record.active ? 'green' : 'default'"
         >
           v{{ record.revision }} · {{ record.active ? '当前' : '历史' }}
@@ -205,12 +224,6 @@ async function download(file: ProductAttachment) {
           formatTemporalField('createdAt', record.createdAt)
         }}</span>
         <template v-else-if="column.key === 'action'">
-          <FilePreviewButton
-            :name="record.name"
-            :load="
-              () => downloadProductAttachment(companyId, productId, record.id)
-            "
-          />
           <Button type="link" @click="download(record as ProductAttachment)">
             下载
           </Button>

@@ -248,7 +248,11 @@ const columns = [
   { title: '系统账号', key: 'user', width: 125 },
   { title: '操作', key: 'action', width: 95 },
 ];
-const reasonLabels: Record<string, string> = { ...changeLabels, ENTRY: '入职' };
+const reasonLabels: Record<string, string> = {
+  ...changeLabels,
+  ENTRY: '入职',
+  EXISTING_STAFF: '存量在岗登记',
+};
 const history = computed(() =>
   (detail.value?.history ?? []).toSorted(
     (a, b) => b.startDate.localeCompare(a.startDate) || b.id - a.id,
@@ -523,6 +527,9 @@ function roleLabels(
         <ol v-if="history.length" class="timeline">
           <li v-for="row in history" :key="row.id">
             <strong>{{ row.startDate }} 至 {{ row.endDate || '未定' }}</strong>
+            <div v-if="row.reason === 'EXISTING_STAFF'" class="secondary-text">
+              在岗确认日 {{ row.startDate }} · 本次登记未记录实际入职日期
+            </div>
             <p class="my-1">{{ assignmentLabel(row) }}</p>
             <Button size="small" @click="relationAssignment = row">
               查看主管与成本中心

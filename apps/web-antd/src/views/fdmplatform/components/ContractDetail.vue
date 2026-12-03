@@ -1840,22 +1840,20 @@ async function download(file: { id: string; name: string }) {
         </section>
         <Card v-if="standardFiles.length" size="small" title="产品标准资料">
           <div v-for="file in standardFiles" :key="file.id" class="file-row">
-            <Button
-              type="link"
-              size="small"
-              class="file-link"
-              @click="download(file)"
-            >
-              {{ file.skuName }} · {{ file.name }}
-            </Button>
+            <span>{{ file.skuName }}</span>
             <FilePreviewButton
               v-if="contract"
               :name="file.name"
+              class="file-link"
+              show-name
               size="small"
               :load="
                 () => downloadContractProductAttachment(contract!.id, file.id)
               "
             />
+            <Button type="link" size="small" @click="download(file)">
+              下载
+            </Button>
           </div>
         </Card>
       </aside>

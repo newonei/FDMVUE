@@ -40,6 +40,7 @@ import BigNumber from 'bignumber.js';
 
 import {
   contractAction,
+  downloadAttachment,
   getAccess,
   getAttachments,
   getContract,
@@ -61,6 +62,7 @@ import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 import { attachmentTime } from '../../components/attachment-preview';
 import { contractAttachmentCategories } from '../../components/contract-files';
 import CreationAttachments from '../../components/CreationAttachments.vue';
+import FilePreviewButton from '../../components/FilePreviewButton.vue';
 import RemoteMasterSelect from '../../components/RemoteMasterSelect.vue';
 import SalesCashAccountSelect from '../../components/SalesCashAccountSelect.vue';
 import {
@@ -221,6 +223,9 @@ const key = ref('');
 const expectedVersion = ref(0);
 const batchDate = ref('');
 const attachments = ref<ContractAttachment[]>([]);
+const attachmentsById = computed(
+  () => new Map(attachments.value.map((file) => [file.id, file])),
+);
 const attachmentsLoading = ref(false);
 const attachmentsError = ref('');
 const savedAttachments = computed(() => {
@@ -1664,10 +1669,13 @@ async function save(activate = false) {
                       :key="fileId"
                       style="margin-top: 8px"
                     >
-                      <span>{{
-                        attachments.find((file) => file.id === fileId)?.name ??
-                        '已关联历史图稿'
-                      }}</span>
+                      <FilePreviewButton
+                        v-if="contract && attachmentsById.has(fileId)"
+                        show-name
+                        :name="attachmentsById.get(fileId)!.name"
+                        :load="() => downloadAttachment(contract!.id, fileId)"
+                      />
+                      <span v-else>已关联历史图稿</span>
                       <Select
                         :value="record.attachmentPurposes?.[fileId]"
                         :options="attachmentPurposeOptions"
@@ -1694,7 +1702,12 @@ async function save(activate = false) {
                       :key="index"
                       style="margin-top: 8px"
                     >
-                      <span>{{ file.name }}</span><Select
+                      <FilePreviewButton
+                        show-name
+                        :name="file.name"
+                        :file="file"
+                      />
+                      <Select
                         :value="filePurposes.get(file) ?? 'ARTWORK'"
                         :options="attachmentPurposeOptions"
                         style="width: 160px"
@@ -1820,7 +1833,13 @@ async function save(activate = false) {
               size="small"
             >
               <template #bodyCell="{ column, record }">
-                <template v-if="column.key === 'category'">
+                <FilePreviewButton
+                  v-if="column.dataIndex === 'name' && contract"
+                  show-name
+                  :name="record.name"
+                  :load="() => downloadAttachment(contract!.id, record.id)"
+                />
+                <template v-else-if="column.key === 'category'">
                   {{
                     contractAttachmentCategories[record.category] ??
                     record.category

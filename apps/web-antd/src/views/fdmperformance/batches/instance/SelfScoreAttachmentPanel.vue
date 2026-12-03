@@ -396,6 +396,18 @@ function resetPreview() {
   previewFileType.value = undefined;
 }
 
+function openPreview(blob: Blob, name: string, type?: string) {
+  previewUrl.value = URL.createObjectURL(blob);
+  previewFileName.value = name;
+  previewFileType.value = type;
+  previewVisible.value = true;
+}
+
+function previewUpload(task: UploadTask) {
+  resetPreview();
+  openPreview(task.file, task.file.name, task.file.type);
+}
+
 async function previewAttachment(attachment: JixiaoApi.SelfScoreAttachment) {
   if (previewingId.value) return;
   resetPreview();
@@ -404,10 +416,7 @@ async function previewAttachment(attachment: JixiaoApi.SelfScoreAttachment) {
   try {
     const blob = await downloadSelfScoreAttachment(attachment.id);
     if (requestId !== previewRequestId) return;
-    previewUrl.value = URL.createObjectURL(blob);
-    previewFileName.value = attachment.fileName;
-    previewFileType.value = attachment.mimeType;
-    previewVisible.value = true;
+    openPreview(blob, attachment.fileName, attachment.mimeType);
   } catch {
     if (requestId === previewRequestId) {
       message.error('附件预览内容加载失败，请稍后重试');
@@ -494,7 +503,15 @@ async function downloadAttachment(attachment: JixiaoApi.SelfScoreAttachment) {
       >
         <div class="self-score-attachments__file">
           <IconifyIcon icon="lucide:file-up" />
-          <span :title="task.file.name">{{ task.file.name }}</span>
+          <Button
+            :title="task.file.name"
+            class="self-score-attachments__name"
+            size="small"
+            type="link"
+            @click="previewUpload(task)"
+          >
+            {{ task.file.name }}
+          </Button>
           <small>{{ readableSize(task.file.size) }}</small>
         </div>
         <div class="self-score-attachments__actions">
@@ -527,22 +544,23 @@ async function downloadAttachment(attachment: JixiaoApi.SelfScoreAttachment) {
       >
         <div class="self-score-attachments__file">
           <IconifyIcon icon="lucide:paperclip" />
-          <span :title="attachment.fileName">{{ attachment.fileName }}</span>
+          <Button
+            :disabled="!!previewingId && previewingId !== attachment.id"
+            :loading="previewingId === attachment.id"
+            :title="attachment.fileName"
+            class="self-score-attachments__name"
+            size="small"
+            type="link"
+            @click="previewAttachment(attachment)"
+          >
+            {{ attachment.fileName }}
+          </Button>
           <small>{{ readableSize(attachment.fileSize) }}</small>
           <small v-if="attachment.uploaderName"
             >上传人：{{ attachment.uploaderName }}</small
           >
         </div>
         <div class="self-score-attachments__actions">
-          <Button
-            :disabled="!!previewingId && previewingId !== attachment.id"
-            :loading="previewingId === attachment.id"
-            size="small"
-            type="link"
-            @click="previewAttachment(attachment)"
-          >
-            预览
-          </Button>
           <Button
             :loading="downloadingIds.has(attachment.id)"
             size="small"
@@ -589,6 +607,9 @@ async function downloadAttachment(attachment: JixiaoApi.SelfScoreAttachment) {
         :file-type="previewFileType"
         downloadable
       />
+      <div v-if="previewUrl" class="mt-3 text-right">
+        <Button :href="previewUrl" :download="previewFileName">下载</Button>
+      </div>
     </Modal>
   </section>
 </template>
@@ -662,8 +683,10 @@ async function downloadAttachment(attachment: JixiaoApi.SelfScoreAttachment) {
   color: #334155;
 }
 
-.self-score-attachments__file > span {
+.self-score-attachments__name {
+  min-width: 0;
   overflow: hidden;
+  padding-inline: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

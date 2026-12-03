@@ -181,9 +181,14 @@ vi.mock('../../../components/FilePreviewButton.vue', () => ({
     props: {
       name: { type: String, required: true },
       load: { type: Function, default: undefined },
+      showName: Boolean,
     },
     setup: (props) => () =>
-      h('button', { onClick: () => props.load?.() }, `预览 ${props.name}`),
+      h(
+        'button',
+        { onClick: () => props.load?.() },
+        props.showName ? props.name : `预览 ${props.name}`,
+      ),
   }),
 }));
 vi.mock('../../../components/CreationAttachments.vue', () => ({
@@ -526,8 +531,8 @@ describe('专用报销表单保存和提交', () => {
     expect(host.textContent).toContain('待核实');
     expect(host.textContent).not.toContain('登记本次付款');
     expect(host.textContent).not.toContain('审核通过');
-    click(host, '预览 receipt.pdf');
-    click(host, '预览 payment.png');
+    click(host, 'receipt.pdf');
+    click(host, 'payment.png');
     expect(mocks.download.mock.calls).toEqual([
       ['request', 'receipt'],
       ['request', 'payment'],

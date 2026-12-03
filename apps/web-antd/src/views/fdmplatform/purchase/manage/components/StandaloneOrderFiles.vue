@@ -31,6 +31,7 @@ import { attachmentTime } from '../../../components/attachment-preview';
 import AttachmentActions from '../../../components/AttachmentActions.vue';
 import AttachmentPreview from '../../../components/AttachmentPreview.vue';
 import { filePreviewKind } from '../../../components/file-preview';
+import FilePreviewButton from '../../../components/FilePreviewButton.vue';
 import RenameFileDialog from '../../../components/RenameFileDialog.vue';
 import { errorText } from '../../../data';
 
@@ -235,6 +236,10 @@ async function transfer(
   file: BusinessDocumentFile,
   mode: 'download' | 'preview',
 ) {
+  if (mode === 'preview' && !filePreviewKind(file.name)) {
+    preview.value?.show(undefined, file.name, () => transfer(file, 'download'));
+    return;
+  }
   const context = contextVersion;
   try {
     const blob = await downloadBusinessDocumentFile(props.orderId, file.id);
@@ -389,9 +394,13 @@ onBeforeUnmount(() => {
         </Button>
       </div>
       <div v-for="item in queue" :key="item.key" class="queued-file">
-        <span class="file-name" :title="item.file.name">{{
-          item.file.name
-        }}</span>
+        <FilePreviewButton
+          show-name
+          size="small"
+          :name="item.file.name"
+          :file="item.file"
+          :disabled="busy"
+        />
         <span class="muted">{{ attachmentSize(item.file.size) }}</span>
         <span v-if="item.status === 'uploading'">上传中</span>
         <span v-else-if="item.status === 'failed'" class="failed">
@@ -439,13 +448,17 @@ onBeforeUnmount(() => {
         }}
       </template>
       <template #bodyCell="{ column, record }">
-        <span
+        <Button
           v-if="column.key === 'name'"
+          type="link"
+          size="small"
           class="file-name"
           :title="record.name"
+          :disabled="busy || loading"
+          @click.stop="transfer(record as BusinessDocumentFile, 'preview')"
         >
-          {{ record.name }}
-        </span>
+          <span class="block truncate">{{ record.name }}</span>
+        </Button>
         <div v-else-if="column.key === 'info'" class="file-info">
           <span>{{ attachmentSize(Number(record.size)) }}</span>
           <span class="muted">{{ attachmentTime(record.createdAt) }}</span>
@@ -586,12 +599,8 @@ onBeforeUnmount(() => {
 }
 
 .file-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.queued-file > .file-name {
-  flex: 1;
+  max-width: 100%;
+  padding-inline: 0;
 }
 
 .upload-result {

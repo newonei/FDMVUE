@@ -42,7 +42,10 @@ vi.mock('./ExpenseSourcePicker.vue', () => ({
   default: defineComponent({ setup: () => () => null }),
 }));
 vi.mock('../../../components/FilePreviewButton.vue', () => ({
-  default: defineComponent({ setup: () => () => null }),
+  default: defineComponent({
+    props: { name: String, showName: Boolean },
+    setup: (props) => () => h('button', props.showName ? props.name : '预览'),
+  }),
 }));
 vi.mock('ant-design-vue', () => {
   const block = defineComponent({
@@ -170,6 +173,8 @@ async function input(host: HTMLElement, field: string, value: string) {
   await nextTick();
 }
 async function chooseFiles(host: HTMLElement, files: File[]) {
+  button(host, '添加凭证').click();
+  await nextTick();
   const element = host.querySelector<HTMLInputElement>('input[type="file"]')!;
   expect(element.multiple).toBe(true);
   Object.defineProperty(element, 'files', { configurable: true, value: files });
@@ -291,6 +296,41 @@ describe('专用报销编辑器实际交互', () => {
     await nextTick();
     expect(host.textContent).toContain('0.10');
     expect(editor.value!.isDirty()).toBe(true);
+  });
+  it('从收款页提交时跳回缺少凭证的费用行并展开上传区', async () => {
+    const { host, submitted } = await mountEditor({
+      name: '差旅报销',
+      currency: 'CNY',
+      expenses: [
+        {
+          amount: '12',
+          category: 'TRANSPORT',
+          expenseDate: '2026-09-18',
+          evidenceRef: 'saved-file',
+        },
+        { amount: '20', category: 'TRANSPORT', expenseDate: '2026-09-18' },
+      ],
+    });
+    button(host, '收款与说明').click();
+    await nextTick();
+    expect(
+      host.querySelector<HTMLElement>('.expense-list')?.style.display,
+    ).toBe('none');
+    button(host, '提交审批').click();
+    await nextTick();
+    await nextTick();
+    expect(submitted).not.toHaveBeenCalled();
+    expect(
+      host.querySelector<HTMLElement>('.expense-list')?.style.display,
+    ).toBe('');
+    const target = host.querySelector('[aria-label="第 2 项费用"]')!;
+    expect(
+      target.querySelector('.line-voucher')?.getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(target.querySelector('input[type="file"]')).toBe(
+      document.activeElement,
+    );
+    expect(host.querySelectorAll('.expense-voucher')).toHaveLength(1);
   });
   it('首次保存成功后以服务端凭据替换File，提交失败重试不再上传', async () => {
     const context = {

@@ -6,7 +6,16 @@ import type { FileUploadProps } from './typing';
 
 import type { AxiosProgressEvent } from '#/api/infra/file';
 
-import { computed, getCurrentInstance, onBeforeUnmount, ref, toRefs, watch } from 'vue';
+import {
+  computed,
+  getCurrentInstance,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  toRefs,
+  useAttrs,
+  watch,
+} from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 import { $t } from '@vben/locales';
@@ -143,14 +152,28 @@ async function handleRemove(file: UploadFile) {
 }
 
 const instance = getCurrentInstance();
+const attrs = useAttrs();
 const previewOpen = ref(false);
-const previewUrl = ref('');
-const previewName = ref('');
-let localPreviewUrl = '';
+const preview = shallowRef<{
+  file: UploadFile;
+  local: boolean;
+  originalUrl: string;
+  url: string;
+}>();
+const previewDownloadUrl = computed(() => {
+  if (!preview.value) return undefined;
+  try {
+    const url = new URL(preview.value.originalUrl, document.baseURI);
+    return ['blob:', 'http:', 'https:'].includes(url.protocol)
+      ? url.href
+      : undefined;
+  } catch {
+    return undefined;
+  }
+});
 function releasePreview() {
-  if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
-  localPreviewUrl = '';
-  previewUrl.value = '';
+  if (preview.value?.local) URL.revokeObjectURL(preview.value.url);
+  preview.value = undefined;
 }
 onBeforeUnmount(releasePreview);
 
@@ -158,19 +181,40 @@ onBeforeUnmount(releasePreview);
 function handlePreview(file: UploadFile) {
   emit('preview', file);
   if (instance?.vnode.props?.onPreview) return;
-  releasePreview();
-  const url = file.url;
-  if (url) {
-    previewUrl.value = props.previewUrlTransform?.(url, 'preview') ?? url;
-  } else if (file.originFileObj) {
-    localPreviewUrl = URL.createObjectURL(file.originFileObj);
-    previewUrl.value = localPreviewUrl;
-  } else {
+  const responseUrl = isString(file.response)
+    ? file.response
+    : file.response?.url;
+  const remoteUrl =
+    file.url ||
+    (file.status === UploadResultStatus.DONE && isString(responseUrl)
+      ? responseUrl
+      : '');
+  const originalUrl =
+    remoteUrl ||
+    (file.originFileObj instanceof Blob
+      ? URL.createObjectURL(file.originFileObj)
+      : '');
+  if (!originalUrl) {
     message.warning('文件尚未准备好，请等待上传完成后预览');
     return;
   }
-  previewName.value = file.name;
+  releasePreview();
+  preview.value = {
+    file,
+    local: !remoteUrl,
+    originalUrl,
+    url: remoteUrl
+      ? props.previewUrlTransform?.(remoteUrl, 'preview') || remoteUrl
+      : originalUrl,
+  };
   previewOpen.value = true;
+}
+
+function handlePreviewDownload(event: MouseEvent) {
+  if (preview.value && isFunction(attrs.onDownload)) {
+    event.preventDefault();
+    attrs.onDownload(preview.value.file);
+  }
 }
 
 /** 处理文件数量超限 */
@@ -376,7 +420,10 @@ function getValue() {
         <div class="flex items-center gap-2">
           <div class="min-w-0 flex-1"><component :is="originNode" /></div>
           <Button
-            v-if="file.status === 'done' && file.url"
+            v-if="
+              file.originFileObj ||
+              (file.status === 'done' && (file.url || file.response))
+            "
             type="link"
             size="small"
             @click.stop="handlePreview(file)"
@@ -414,19 +461,35 @@ function getValue() {
     <p v-if="canPaste" class="file-upload-paste-hint">{{ FILE_PASTE_HINT }}</p>
     <Modal
       v-model:open="previewOpen"
-      :title="previewName"
+      :title="preview?.file.name"
       :footer="null"
       width="96vw"
       :style="{ top: '20px' }"
       destroy-on-close
-      @after-close="releasePreview"
+      @after-close="!previewOpen && releasePreview()"
     >
-      <FilePreview
-        v-if="previewUrl"
-        :url="previewUrl"
-        :file-name="previewName"
-        :downloadable="showDownloadIcon"
-      />
+      <template v-if="preview">
+        <FilePreview
+          :url="preview.url"
+          :file-name="preview.file.name"
+          :file-type="preview.file.type || preview.file.originFileObj?.type"
+          :downloadable="showDownloadIcon && Boolean(previewDownloadUrl)"
+        />
+        <div
+          v-if="showDownloadIcon && previewDownloadUrl"
+          class="mt-3 text-right"
+        >
+          <Button
+            :href="previewDownloadUrl"
+            :download="preview.file.name"
+            target="_blank"
+            rel="noopener noreferrer"
+            @click="handlePreviewDownload"
+          >
+            下载原文件
+          </Button>
+        </div>
+      </template>
     </Modal>
   </div>
 </template>
@@ -435,6 +498,15 @@ function getValue() {
 .file-upload:focus {
   outline: 2px solid hsl(var(--primary));
   outline-offset: 2px;
+}
+
+.file-upload :deep(.ant-upload-list-item-name) {
+  cursor: pointer;
+  color: hsl(var(--primary));
+}
+
+.file-upload :deep(.ant-upload-list-item-name:hover) {
+  text-decoration: underline;
 }
 
 .file-upload-paste-hint {
@@ -471,12 +543,5 @@ function getValue() {
 .ant-upload-hint {
   font-size: 14px;
   color: #999;
-}
-</style>
-
-<style>
-/* 文件上传列表显示手型光标样式失效。不知道为啥. 先这里加上 */
-.ant-upload-list-text .ant-upload-list-item {
-  cursor: pointer;
 }
 </style>

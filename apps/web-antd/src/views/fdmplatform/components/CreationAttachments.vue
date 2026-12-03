@@ -139,14 +139,23 @@ function remove(index: number) {
       :pagination="false"
       size="small"
       :columns="[
-        { title: '文件名称', dataIndex: 'name' },
+        { title: '文件名称', key: 'name' },
         { title: '大小', key: 'size', width: 100 },
         { title: '状态', key: 'status', width: 110 },
         { title: '操作', key: 'action', width: 210 },
       ]"
     >
       <template #bodyCell="{ column, record }">
-        <span v-if="column.key === 'size'">{{
+        <Button
+          v-if="column.key === 'name'"
+          class="file-name"
+          type="link"
+          :title="record.name"
+          @click.stop="show(record.index)"
+        >
+          {{ record.name }}
+        </Button>
+        <span v-else-if="column.key === 'size'">{{
           attachmentSize(record.size)
         }}</span>
         <Tag
@@ -252,5 +261,14 @@ function remove(index: number) {
 .attachment-total {
   margin-top: 10px;
   color: #475569;
+}
+
+.file-name {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 </style>

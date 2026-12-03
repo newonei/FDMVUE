@@ -1,14 +1,15 @@
 <script lang="ts" setup>
 import type { DingTalkApprovalApi } from '#/api/fdmdingtalk/approval';
 
-import { computed } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 import { getFileNameFromUrl, isImage } from '@vben/utils';
 
-import { Button, Image, message, Tag, Typography } from 'ant-design-vue';
+import { Button, Image, message, Modal, Tag } from 'ant-design-vue';
 
 import { getDingTalkApprovalAttachmentDownloadUrl } from '#/api/fdmdingtalk/approval';
+import { FilePreview } from '#/components/file-preview';
 
 defineOptions({ name: 'DingTalkApprovalAttachmentList' });
 
@@ -51,6 +52,20 @@ const attachmentList = computed(() => {
 
   return result;
 });
+
+const previewing = shallowRef<DingTalkApprovalApi.Attachment>();
+const preview = ref<{
+  name: string;
+  type?: string;
+  url: string;
+}>();
+watch(
+  () => props.processInstanceId,
+  () => {
+    previewing.value = undefined;
+    preview.value = undefined;
+  },
+);
 
 function safeHttpUrl(value?: string) {
   const candidate = value?.trim();
@@ -130,6 +145,46 @@ function canDownload(attachment: DingTalkApprovalApi.Attachment) {
   return !!(safeHttpUrl(attachment.downloadUrl) || attachment.fileId?.trim());
 }
 
+async function resolveDownloadUrl(attachment: DingTalkApprovalApi.Attachment) {
+  const directUrl = safeHttpUrl(attachment.downloadUrl);
+  if (directUrl) return directUrl;
+
+  const fileId = attachment.fileId?.trim();
+  if (fileId) {
+    const result = await getDingTalkApprovalAttachmentDownloadUrl(
+      props.processInstanceId,
+      fileId,
+    );
+    const url = safeHttpUrl(result.downloadUrl);
+    if (url) return url;
+  }
+  throw new Error('No safe attachment download URL');
+}
+
+async function previewAttachment(
+  attachment: DingTalkApprovalApi.Attachment,
+  index: number,
+) {
+  if (previewing.value) return;
+  previewing.value = attachment;
+  try {
+    const url = await resolveDownloadUrl(attachment);
+    if (previewing.value !== attachment) return;
+    const type = attachment.fileType?.trim();
+    preview.value = {
+      name: attachmentName(attachment, index),
+      type: type?.toLowerCase() === 'image' ? 'image/*' : type,
+      url,
+    };
+  } catch {
+    if (previewing.value === attachment) {
+      message.error('附件预览地址获取失败，请稍后重试');
+    }
+  } finally {
+    if (previewing.value === attachment) previewing.value = undefined;
+  }
+}
+
 function createDownloadPopup() {
   const popup = window.open('about:blank', '_blank');
   if (!popup) {
@@ -172,19 +227,7 @@ async function downloadAttachment(attachment: DingTalkApprovalApi.Attachment) {
   if (!popup) return;
 
   try {
-    let downloadUrl = safeHttpUrl(attachment.downloadUrl);
-    const fileId = attachment.fileId?.trim();
-    if (!downloadUrl && fileId) {
-      const result = await getDingTalkApprovalAttachmentDownloadUrl(
-        props.processInstanceId,
-        fileId,
-      );
-      downloadUrl = safeHttpUrl(result.downloadUrl);
-    }
-    if (!downloadUrl) {
-      throw new Error('No safe attachment download URL');
-    }
-    navigateDownloadPopup(popup, downloadUrl);
+    navigateDownloadPopup(popup, await resolveDownloadUrl(attachment));
   } catch {
     popup.close();
     message.error('附件下载地址获取失败，请稍后重试');
@@ -213,12 +256,17 @@ async function downloadAttachment(attachment: DingTalkApprovalApi.Attachment) {
       </span>
 
       <div class="attachment-info">
-        <Typography.Text
+        <Button
+          :disabled="!canDownload(attachment)"
+          :loading="previewing === attachment"
           class="attachment-name"
           :title="attachmentName(attachment, index)"
+          size="small"
+          type="link"
+          @click="previewAttachment(attachment, index)"
         >
           {{ attachmentName(attachment, index) }}
-        </Typography.Text>
+        </Button>
         <div class="attachment-meta">
           <Tag v-if="attachmentType(attachment)">
             {{ attachmentType(attachment) }}
@@ -240,6 +288,34 @@ async function downloadAttachment(attachment: DingTalkApprovalApi.Attachment) {
     </div>
   </div>
   <span v-else class="attachment-empty">暂无附件</span>
+  <Modal
+    :open="!!preview"
+    :title="preview?.name"
+    :footer="null"
+    destroy-on-close
+    width="min(1000px, 95vw)"
+    @cancel="preview = undefined"
+  >
+    <template v-if="preview">
+      <FilePreview
+        :file-name="preview.name"
+        :file-type="preview.type"
+        :url="preview.url"
+        downloadable
+      />
+      <div class="mt-3 text-right">
+        <Button
+          :href="preview.url"
+          :download="preview.name"
+          referrerpolicy="no-referrer"
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          下载原文件
+        </Button>
+      </div>
+    </template>
+  </Modal>
 </template>
 
 <style scoped>
@@ -285,7 +361,9 @@ async function downloadAttachment(attachment: DingTalkApprovalApi.Attachment) {
 
 .attachment-name {
   display: block;
+  max-width: 100%;
   overflow: hidden;
+  padding-inline: 0;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;

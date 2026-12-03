@@ -157,15 +157,16 @@ async function download() {
             </DescriptionsItem>
             <DescriptionsItem label="附件">
               <template v-if="detail.file">
-                <Button type="link" size="small" @click="download">
-                  {{ detail.file.name }}
-                </Button>
                 <FilePreviewButton
                   :key="detail.id"
+                  show-name
                   :name="detail.file.name"
                   size="small"
                   :load="() => downloadPurchaseInvoiceFile(detail!.id)"
                 />
+                <Button type="link" size="small" @click="download">
+                  下载
+                </Button>
               </template>
               <span v-else>无原件</span>
             </DescriptionsItem>

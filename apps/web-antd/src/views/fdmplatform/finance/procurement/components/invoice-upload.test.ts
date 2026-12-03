@@ -10,10 +10,12 @@ vi.mock('#/api/fdmplatform/procurement', () => ({
   recognizePurchaseInvoice: api.recognize,
   createPurchaseInvoice: api.create,
 }));
-vi.mock('../../../components/FilePreviewButton.vue', async () => {
-  const { defineComponent } = await import('vue');
-  return { default: defineComponent({ setup: () => () => null }) };
-});
+vi.mock('../../../components/FilePreviewButton.vue', () => ({
+  default: defineComponent({
+    props: { name: String, file: File, showName: Boolean },
+    setup: (props) => () => h('button', props.showName ? props.name : '预览'),
+  }),
+}));
 vi.mock('ant-design-vue', () => {
   const field = defineComponent({
     props: { value: { type: null, default: undefined } },
@@ -75,7 +77,13 @@ async function choose(host: Element, name: string) {
   const file = new File(['%PDF'], name, { type: 'application/pdf' });
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new Event('change'));
-  await vi.waitFor(() => expect(host.textContent).toContain(name));
+  await vi.waitFor(() =>
+    expect(
+      [...host.querySelectorAll('button')].some(
+        (button) => button.textContent === name,
+      ),
+    ).toBe(true),
+  );
   return file;
 }
 

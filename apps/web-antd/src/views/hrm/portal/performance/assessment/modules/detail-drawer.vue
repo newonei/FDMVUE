@@ -6,9 +6,9 @@ import { nextTick, ref } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
-import { getFileNameFromUrl, openWindow } from '@vben/utils';
+import { getFileNameFromUrl } from '@vben/utils';
 
-import { Button, Descriptions, message, Tabs, Tag } from 'ant-design-vue';
+import { Descriptions, message, Tabs, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -16,6 +16,7 @@ import {
   getPerformanceAssessmentProcessRecordList,
 } from '#/api/hrm/portal/performance/assessment';
 import { DictTag } from '#/components/dict-tag';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 import ProcessRecordTimeline from '#/views/hrm/performance/assessment/components/process-record-timeline.vue';
 import { HrmPerformanceStageType } from '#/views/hrm/utils/constants';
 import {
@@ -201,14 +202,14 @@ const [Drawer, drawerApi] = useVbenDrawer({
               v-if="assessment.appealFileUrls?.length"
               class="flex flex-col items-start"
             >
-              <Button
+              <FilePreviewButton
                 v-for="url in assessment.appealFileUrls"
                 :key="url"
-                type="link"
-                @click="openWindow(url)"
-              >
-                {{ getFileNameFromUrl(url) }}
-              </Button>
+                :name="getFileNameFromUrl(url)"
+                :url="url"
+                show-name
+                size="small"
+              />
             </div>
             <span v-else>-</span>
           </Descriptions.Item>

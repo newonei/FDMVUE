@@ -688,6 +688,12 @@ export function useGridColumns(): VxeTableGridOptions<FdmNeixiaoPatternDesignIte
       visible: false,
     },
     {
+      field: 'attachmentUrl',
+      title: '附件',
+      minWidth: 160,
+      slots: { default: 'attachment' },
+    },
+    {
       field: '__actions',
       title: '操作',
       width: 260,

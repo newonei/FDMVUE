@@ -49,6 +49,153 @@ function type(input: HTMLInputElement, value: string) {
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
+async function selectMode(host: Element, mode: 'ENTRY' | 'EXISTING_STAFF') {
+  const picker = host.querySelector<HTMLSelectElement>(
+    '[aria-label=建档类型]',
+  )!;
+  picker.value = mode;
+  picker.dispatchEvent(new Event('change'));
+  await tick();
+}
+
+it('存量在岗必须由服务回显类型才能提交，模式独立保存待核名单，重试使用同一凭据', async () => {
+  api.getRosterHistory.mockResolvedValue([]);
+  const confirmCount = api.confirmRoster.mock.calls.length;
+  const line = { lineNo: 1, issues: [], postId: 5, postName: '岗位' };
+  api.previewRoster.mockResolvedValueOnce({
+    previewHash: 'old-server',
+    lines: [line],
+  });
+  api.previewRoster.mockResolvedValue({
+    importMode: 'EXISTING_STAFF',
+    previewHash: 'existing-v1',
+    lines: [line],
+  });
+  api.confirmRoster
+    .mockRejectedValueOnce(new Error('网络暂时中断'))
+    .mockResolvedValueOnce(73);
+  const host = document.createElement('div');
+  const app = createApp(RosterImport, {
+    directory: dir,
+    companyId: 2,
+    deptId: 3,
+  });
+  app.mount(host);
+  try {
+    const fields = () => host.querySelectorAll<HTMLInputElement>('label input');
+    type(fields()[0]!, '入职批准');
+    type(fields()[1]!, 'A01\t甲\tOPS\t2026-01-01');
+    await tick();
+    await selectMode(host, 'EXISTING_STAFF');
+    expect(fields()[0]?.value).toBe('');
+    expect(fields()[1]?.value).toBe('');
+    expect(host.textContent).toContain('在岗确认日');
+    expect(host.textContent).toContain('实际入职日期留空');
+    type(fields()[0]!, '存量核准');
+    type(fields()[1]!, 'B02\t乙\tOPS\t2026-02-25');
+    await tick();
+    btn(host, '预览分岗').click();
+    await tick();
+    expect(host.textContent).toContain('服务未确认所选建档类型');
+    expect(btn(host, '确认登记存量在岗')).toBeUndefined();
+    expect(api.confirmRoster.mock.calls.length).toBe(confirmCount);
+
+    btn(host, '预览分岗').click();
+    await tick();
+    expect(btn(host, '确认登记存量在岗').disabled).toBe(true);
+    await selectMode(host, 'ENTRY');
+    expect(fields()[0]?.value).toBe('入职批准');
+    expect(fields()[1]?.value).toContain('A01');
+    expect(btn(host, '确认整批建档')).toBeUndefined();
+    await selectMode(host, 'EXISTING_STAFF');
+    expect(fields()[0]?.value).toBe('存量核准');
+    expect(fields()[1]?.value).toContain('B02');
+    expect(btn(host, '确认登记存量在岗')).toBeUndefined();
+    btn(host, '预览分岗').click();
+    await tick();
+    expect(api.previewRoster).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        importMode: 'EXISTING_STAFF',
+        evidenceRef: '存量核准',
+        rows: [
+          {
+            employeeNo: 'B02',
+            name: '乙',
+            postCode: 'OPS',
+            effectiveDate: '2026-02-25',
+            userId: undefined,
+          },
+        ],
+      }),
+    );
+    const check = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    check.checked = true;
+    check.dispatchEvent(new Event('change'));
+    await tick();
+    btn(host, '确认登记存量在岗').click();
+    await tick();
+    btn(host, '确认登记存量在岗').click();
+    await tick();
+    const calls = api.confirmRoster.mock.calls.slice(confirmCount);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual(calls[1]);
+    expect(calls[0]?.[0]).toMatchObject({
+      roster: { importMode: 'EXISTING_STAFF' },
+      previewHash: 'existing-v1',
+    });
+    expect(host.textContent).toContain('已为 1 人登记存量在岗');
+  } finally {
+    app.unmount();
+    api.confirmRoster.mockReset();
+    api.previewRoster.mockReset();
+  }
+});
+
+it('历史按回执行的实际类型展示入职或在岗确认日，范围外保持未知', async () => {
+  api.getRosterHistory.mockResolvedValueOnce([{ id: 9 }]);
+  api.getRosterReceiptLines.mockResolvedValueOnce([
+    {
+      lineNo: 1,
+      name: '甲',
+      reason: 'EXISTING_STAFF',
+      effectiveDate: '2026-02-25',
+      entryDate: null,
+    },
+    { lineNo: 2, name: '乙', entryDate: '2025-10-01' },
+    {
+      lineNo: 3,
+      name: null,
+      reason: null,
+      entryDate: null,
+      effectiveDate: null,
+    },
+  ]);
+  const host = document.createElement('div');
+  const app = createApp(RosterImport, {
+    directory: dir,
+    companyId: 2,
+    deptId: 3,
+  });
+  app.mount(host);
+  try {
+    await tick();
+    btn(host, '查看批次明细').click();
+    await tick();
+    const rows = host.querySelectorAll('table:last-of-type tr');
+    expect(
+      [...rows[0]!.querySelectorAll('td')].slice(-2).map((c) => c.textContent),
+    ).toEqual(['2026-02-25', '—']);
+    expect(rows[0]?.textContent).toContain('存量在岗登记');
+    expect(
+      [...rows[1]!.querySelectorAll('td')].slice(-2).map((c) => c.textContent),
+    ).toEqual(['—', '2025-10-01']);
+    expect(rows[1]?.textContent).toContain('入职建档');
+    expect(rows[2]?.textContent).toContain('当前部门范围不可见');
+    expect(rows[2]?.textContent).not.toContain('入职建档');
+  } finally {
+    app.unmount();
+  }
+});
 it('can add a real directory role and verified departmental account to the pending list without committing it', async () => {
   api.getRosterHistory.mockResolvedValue([]);
   api.getHrmUserOptions.mockResolvedValue([{ id: 71, name: '甲' }]);

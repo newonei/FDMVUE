@@ -1,9 +1,9 @@
 import type { CellObject, WorkBook } from 'xlsx';
 
 import type { HrmDirectory } from '#/api/fdmhrm/directory';
-import type { RosterRow } from '#/api/fdmhrm/roster';
+import type { RosterImportMode, RosterRow } from '#/api/fdmhrm/roster';
 
-import { parseRoster, rosterColumns } from './roster-text';
+import { columnsForRoster, parseRoster } from './roster-text';
 
 const sheetName = '主岗名单';
 const delimiter = /[\r\n\t]/;
@@ -23,16 +23,24 @@ export function rosterLine(row: RosterRow) {
   return line;
 }
 
-export function appendRoster(current: string, rows: RosterRow[]) {
+export function appendRoster(
+  current: string,
+  rows: RosterRow[],
+  mode: RosterImportMode = 'ENTRY',
+) {
   const separator = !current.trim() || current.endsWith('\n') ? '' : '\n';
   const next =
     current + separator + rows.map((row) => rosterLine(row)).join('\n');
-  parseRoster(next);
+  parseRoster(next, mode);
   return next;
 }
 
-export async function rosterWorkbook(posts: HrmDirectory['posts'] = []) {
+export async function rosterWorkbook(
+  posts: HrmDirectory['posts'] = [],
+  mode: RosterImportMode = 'ENTRY',
+) {
   const x = await import('xlsx');
+  const rosterColumns = columnsForRoster(mode);
   const wb = x.utils.book_new();
   const ws = x.utils.aoa_to_sheet([rosterColumns]);
   for (let r = 1; r <= 50; r++) {
@@ -58,7 +66,8 @@ export async function rosterWorkbook(posts: HrmDirectory['posts'] = []) {
   return wb;
 }
 
-export async function rosterFile(file: File) {
+export async function rosterFile(file: File, mode: RosterImportMode = 'ENTRY') {
+  const rosterColumns = columnsForRoster(mode);
   if (file.size > 2 * 1024 * 1024)
     throw new Error('每批最多 50 人，请使用 2 MB 以内的名单文件');
   if (/\.tsv$/i.test(file.name)) {
@@ -66,8 +75,10 @@ export async function rosterFile(file: File) {
       await file.arrayBuffer(),
     );
     if (text.split(/\r?\n/, 1)[0] !== rosterColumns.join('\t'))
-      throw new Error('TSV 表头与主岗模板不符，请使用 UTF-8 模板');
-    return parseRoster(text);
+      throw new Error(
+        'TSV 表头与当前建档类型不符，请使用所选类型的 UTF-8 模板',
+      );
+    return parseRoster(text, mode);
   }
   if (!/\.xlsx$/i.test(file.name))
     throw new Error('请选择主岗模板 XLSX 或 UTF-8 TSV 文件');
@@ -101,7 +112,9 @@ export async function rosterFile(file: File) {
           date1904: !!wb.Workbook?.WBProps?.date1904,
         });
         if (!day || !Number.isInteger(cell.v))
-          throw new Error(`表格第 ${r + 1} 行生效日期含有时间或无效`);
+          throw new Error(
+            `表格第 ${r + 1} 行${rosterColumns[3]}含有时间或无效`,
+          );
         return [day.y, day.m, day.d]
           .map((v, index) => String(v).padStart(index ? 2 : 4, '0'))
           .join('-');
@@ -133,10 +146,11 @@ export async function rosterFile(file: File) {
       return value;
     });
   if (cells(0).join('\t') !== rosterColumns.join('\t'))
-    throw new Error('工作表表头与主岗模板不符');
+    throw new Error('工作表表头与当前建档类型不符，请使用所选类型的模板');
   return parseRoster(
     Array.from({ length: range.e.r }, (_, i) => cells(i + 1).join('\t')).join(
       '\n',
     ),
+    mode,
   );
 }

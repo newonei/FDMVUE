@@ -6,12 +6,14 @@ import type { OaPlanApi } from '#/api/oa/plan';
 
 import { DocAlert, Page, useVbenModal } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
+import { getFileNameFromUrl } from '@vben/utils';
 
 import dayjs from 'dayjs';
 
 import { TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getPlanReportPage } from '#/api/oa/plan';
 import { DictTag } from '#/components/dict-tag';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 import { OA_PLAN_TYPE } from '#/views/oa/utils/constants';
 
 import { useGridColumns, useGridFormSchema } from './data';
@@ -36,7 +38,9 @@ function getPeriodBeginTime(date: Dayjs, type: number) {
   }
   if (type === OA_PLAN_TYPE.WEEK) {
     const dayOfWeek = date.day();
-    return date.subtract(dayOfWeek === 0 ? 6 : dayOfWeek - 1, 'day').startOf('day');
+    return date
+      .subtract(dayOfWeek === 0 ? 6 : dayOfWeek - 1, 'day')
+      .startOf('day');
   }
   return date.startOf('month');
 }
@@ -44,7 +48,10 @@ function getPeriodBeginTime(date: Dayjs, type: number) {
 /** 切换计划类型 */
 async function handleTypeChange() {
   // 切换类型后重置统计日期，重新归一统计周期
-  await gridApi.formApi.setFieldValue('periodDate', dayjs().format('YYYY-MM-DD'));
+  await gridApi.formApi.setFieldValue(
+    'periodDate',
+    dayjs().format('YYYY-MM-DD'),
+  );
   handleRefresh();
 }
 
@@ -52,7 +59,10 @@ async function handleTypeChange() {
 async function handlePeriodDateChange(date: unknown) {
   const values = await gridApi.formApi.getValues();
   // 周计划归一到周一、月计划归一到月初展示
-  const beginTime = getPeriodBeginTime(dayjs(date as string), Number(values.type));
+  const beginTime = getPeriodBeginTime(
+    dayjs(date as string),
+    Number(values.type),
+  );
   await gridApi.formApi.setFieldValue(
     'periodDate',
     beginTime.format('YYYY-MM-DD'),
@@ -63,15 +73,14 @@ async function handlePeriodDateChange(date: unknown) {
 /** 切换上一个或下一个统计周期 */
 async function handlePeriodChange(step: number) {
   const values = await gridApi.formApi.getValues();
-  const unit =
-    Number(values.type) === OA_PLAN_TYPE.DAY
-      ? 'day'
-      : Number(values.type) === OA_PLAN_TYPE.WEEK
-        ? 'week'
-        : 'month';
+  let unit: 'day' | 'month' | 'week' = 'month';
+  if (Number(values.type) === OA_PLAN_TYPE.DAY) unit = 'day';
+  else if (Number(values.type) === OA_PLAN_TYPE.WEEK) unit = 'week';
   await gridApi.formApi.setFieldValue(
     'periodDate',
-    dayjs(values.periodDate as string).add(step, unit).format('YYYY-MM-DD'),
+    dayjs(values.periodDate as string)
+      .add(step, unit)
+      .format('YYYY-MM-DD'),
   );
   handleRefresh();
 }
@@ -100,12 +109,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
             dayjs((formValues?.periodDate as string) || undefined),
             type,
           );
-          const endTime =
-            type === OA_PLAN_TYPE.DAY
-              ? beginTime
-              : type === OA_PLAN_TYPE.WEEK
-                ? beginTime.add(6, 'day')
-                : beginTime.endOf('month');
+          let endTime = beginTime;
+          if (type === OA_PLAN_TYPE.WEEK) endTime = beginTime.add(6, 'day');
+          else if (type !== OA_PLAN_TYPE.DAY)
+            endTime = beginTime.endOf('month');
           return await getPlanReportPage({
             pageNo: page.currentPage,
             pageSize: page.pageSize,
@@ -134,7 +141,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
 <template>
   <Page auto-content-height>
-    <DocAlert title="【协作】日程、任务、计划与汇报" url="https://doc.iocoder.cn/oa/collaboration/work/" />
+    <DocAlert
+      title="【协作】日程、任务、计划与汇报"
+      url="https://doc.iocoder.cn/oa/collaboration/work/"
+    />
     <CommentFormModal @success="handleRefresh" />
 
     <Grid table-title="工作计划报表">
@@ -161,15 +171,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
             {{ row.content }}
           </div>
           <div v-if="row.fileUrls?.length" class="mt-1">
-            <a
-              v-for="(fileUrl, index) in row.fileUrls"
+            <FilePreviewButton
+              v-for="fileUrl in row.fileUrls"
               :key="fileUrl"
-              :href="fileUrl"
-              class="text-primary mr-2.5"
-              target="_blank"
-            >
-              附件 {{ index + 1 }}
-            </a>
+              :name="getFileNameFromUrl(fileUrl)"
+              :url="fileUrl"
+              show-name
+              size="small"
+            />
           </div>
         </template>
         <span v-else class="text-gray-400">未提交</span>

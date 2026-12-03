@@ -271,7 +271,6 @@ async function upload() {
   }
 }
 const preview = ref<InstanceType<typeof AttachmentPreview>>();
-const previewing = ref<ContractFile>();
 async function fetchFile(file: ContractFile) {
   downloading.value = `${file.source}:${file.id}`;
   operationError.value = '';
@@ -284,18 +283,23 @@ async function fetchFile(file: ContractFile) {
   }
 }
 async function show(file: ContractFile) {
+  if (!previewMimeType(file.name)) {
+    preview.value?.show(undefined, file.name, () => download(file));
+    return;
+  }
   const blob = await fetchFile(file);
   if (!blob) return;
-  previewing.value = file;
   preview.value?.show(blob, file.name);
 }
 async function download(file: ContractFile) {
   const blob = await fetchFile(file);
-  if (!blob) return;
+  if (blob) saveFile(blob, file.name);
+}
+function saveFile(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = file.name;
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
@@ -334,13 +338,13 @@ function uploader(id?: null | number) {
   );
 }
 const columns = [
+  { title: '操作', key: 'action', width: 80, fixed: 'left' as const },
   { title: '附件名称', key: 'name', ellipsis: true },
   { title: '来源单据', key: 'source', width: 260 },
   { title: '资料分类', dataIndex: 'categoryLabel', width: 140 },
   { title: '大小', key: 'size', width: 90 },
   { title: '上传人', key: 'uploadedBy', width: 100 },
   { title: '上传时间', key: 'createdAt', width: 140 },
-  { title: '操作', key: 'action', width: 80, fixed: 'right' as const },
 ];
 </script>
 
@@ -447,9 +451,14 @@ const columns = [
     >
       <li v-for="item in selectedFiles" :key="item.key">
         <div class="pending-file-info">
-          <span class="pending-file-name" :title="item.file.name">{{
-            item.file.name
-          }}</span>
+          <Button
+            class="file-link"
+            type="link"
+            :title="item.file.name"
+            @click.stop="preview?.show(item.file, item.file.name)"
+          >
+            <span class="file-link-name">{{ item.file.name }}</span>
+          </Button>
           <span class="text-muted-foreground">{{
             attachmentSize(item.file.size)
           }}</span>
@@ -527,18 +536,15 @@ const columns = [
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'name'">
           <Button
-            v-if="previewMimeType(record.name)"
             type="link"
             class="file-link"
             :title="record.name"
-            :disabled="
-              uploading || downloading === `${record.source}:${record.id}`
-            "
+            :disabled="uploading"
+            :loading="downloading === `${record.source}:${record.id}`"
             @click.stop="show(record as ContractFile)"
           >
             <span class="file-link-name">{{ record.name }}</span>
           </Button>
-          <span v-else :title="record.name">{{ record.name }}</span>
           <Tag v-if="record.revision" class="ml-2">
             第 {{ record.revision }} 版
           </Tag>
@@ -588,10 +594,7 @@ const columns = [
         />
       </template>
     </Table>
-    <AttachmentPreview
-      ref="preview"
-      @download="previewing && download(previewing)"
-    />
+    <AttachmentPreview ref="preview" @download="saveFile" />
     <RenameFileDialog
       v-model:open="renameOpen"
       :name="renaming?.name"
@@ -668,12 +671,6 @@ const columns = [
   flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
-}
-
-.pending-file-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .toolbar {

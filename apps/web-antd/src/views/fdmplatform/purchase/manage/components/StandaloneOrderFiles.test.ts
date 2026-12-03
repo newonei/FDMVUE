@@ -8,7 +8,9 @@ import StandaloneOrderFiles from './StandaloneOrderFiles.vue';
 const mocks = vi.hoisted(() => ({
   deleteFile: vi.fn(),
   document: vi.fn(),
+  download: vi.fn(),
   files: vi.fn(),
+  showPreview: vi.fn(),
   upload: vi.fn(),
 }));
 vi.mock('#/api/fdmplatform/business-documents', () => ({
@@ -16,7 +18,7 @@ vi.mock('#/api/fdmplatform/business-documents', () => ({
   getBusinessDocument: mocks.document,
   getBusinessDocumentFiles: mocks.files,
   uploadBusinessDocumentFile: mocks.upload,
-  downloadBusinessDocumentFile: vi.fn(),
+  downloadBusinessDocumentFile: mocks.download,
   renameBusinessDocumentFile: vi.fn(),
 }));
 vi.mock('@vben/utils', () => ({ downloadFileFromBlobPart: vi.fn() }));
@@ -29,7 +31,7 @@ vi.mock('../../../components/attachment-preview', () => ({
 vi.mock('../../../components/AttachmentPreview.vue', () => ({
   default: defineComponent({
     setup: (_, { expose }) => {
-      expose({ close: vi.fn() });
+      expose({ close: vi.fn(), show: mocks.showPreview });
       return () => null;
     },
   }),
@@ -42,6 +44,12 @@ vi.mock('../../../components/AttachmentActions.vue', () => ({
       props.remove
         ? h('button', { onClick: () => props.remove?.() }, `删除 ${props.name}`)
         : null,
+  }),
+}));
+vi.mock('../../../components/FilePreviewButton.vue', () => ({
+  default: defineComponent({
+    props: { name: String, showName: Boolean },
+    setup: (props) => () => h('button', props.showName ? props.name : '预览'),
   }),
 }));
 vi.mock('../../../components/RenameFileDialog.vue', () => ({
@@ -67,8 +75,10 @@ vi.mock('ant-design-vue', () => {
       setup: (props, ctx) => () =>
         h(
           'div',
-          props.dataSource.map((record) =>
-            ctx.slots.bodyCell?.({ column: { key: 'action' }, record }),
+          props.dataSource.flatMap((record) =>
+            ['name', 'action'].flatMap(
+              (key) => ctx.slots.bodyCell?.({ column: { key }, record }) ?? [],
+            ),
           ),
         ),
     }),
@@ -160,6 +170,21 @@ async function upload(host: HTMLElement) {
   await settle();
 }
 const file = (name: string) => new File(['sample'], name);
+
+it('点击独立采购单附件名称直接读取原文件并打开预览', async () => {
+  const blob = new Blob(['%PDF'], { type: 'application/pdf' });
+  mocks.download.mockResolvedValue(blob);
+  const { host } = await mount();
+
+  button(host, '附件二.pdf').click();
+  await settle();
+
+  expect(mocks.download).toHaveBeenCalledExactlyOnceWith(
+    'order-1',
+    'existing-2',
+  );
+  expect(mocks.showPreview).toHaveBeenCalledExactlyOnceWith(blob, '附件二.pdf');
+});
 
 it('删除允许修改的附件后刷新附件与采购单，并保留已引用的凭据', async () => {
   const proof = { id: 'proof', name: '到货凭据.pdf', canDelete: false };

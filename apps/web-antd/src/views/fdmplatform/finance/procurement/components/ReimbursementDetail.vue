@@ -347,18 +347,19 @@ function factName(value: unknown) {
           <ul v-if="vouchers.length" class="expense-vouchers">
             <li v-for="{ id, file } in vouchers" :key="id">
               <template v-if="file">
+                <FilePreviewButton
+                  show-name
+                  :disabled="busy"
+                  :name="file.name"
+                  :load="() => downloadProcurementFinanceFile(record.id, id)"
+                />
                 <Button
                   type="link"
                   :disabled="busy"
                   @click="emit('download', file)"
                 >
-                  {{ file.name }}
+                  下载
                 </Button>
-                <FilePreviewButton
-                  :disabled="busy"
-                  :name="file.name"
-                  :load="() => downloadProcurementFinanceFile(record.id, id)"
-                />
               </template>
               <span v-else class="muted">凭证信息尚未加载或无权读取</span>
             </li>

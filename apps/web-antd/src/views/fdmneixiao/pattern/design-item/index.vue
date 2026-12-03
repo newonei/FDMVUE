@@ -522,6 +522,21 @@ onBeforeUnmount(() => {
           </span>
         </template>
 
+        <template #attachment="{ row }">
+          <Button
+            v-if="row.attachmentUrl?.trim()"
+            v-access:code="['fdmneixiao:pattern-design-item:query']"
+            :title="getAttachmentName(row)"
+            class="max-w-full truncate"
+            size="small"
+            type="link"
+            @click.stop="handlePreviewAttachment(row)"
+          >
+            {{ getAttachmentName(row) }}
+          </Button>
+          <span v-else class="text-muted-foreground">-</span>
+        </template>
+
         <template #actions="{ row }">
           <TableAction
             :actions="[

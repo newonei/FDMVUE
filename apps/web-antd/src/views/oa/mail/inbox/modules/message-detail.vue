@@ -3,11 +3,12 @@ import type { OaMailMessageApi } from '#/api/oa/mail/message';
 
 import { computed, ref, watch } from 'vue';
 
-import { downloadFileFromBlobPart, formatDate } from '@vben/utils';
+import { formatDate } from '@vben/utils';
 
 import { Button, Empty } from 'ant-design-vue';
 
 import { downloadMailMessageAttachment } from '#/api/oa/mail/message';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 import {
   OA_MAIL_COMPOSE_MODE,
   OA_MAIL_FOLDER_KEY,
@@ -29,7 +30,6 @@ const emit = defineEmits<{
   restore: [];
 }>();
 
-const downloadingPart = ref(''); // 下载中的附件部分
 const showExternalImages = ref(false); // 用户选择后加载邮件外部图片
 
 // 切换邮件时复位外部图片加载
@@ -40,26 +40,12 @@ watch(
   },
 );
 
-/** 下载邮件附件 */
-async function downloadAttachment(part: string, name: string) {
-  if (!props.detail?.id) {
-    return;
-  }
-  downloadingPart.value = part;
-  try {
-    const data = await downloadMailMessageAttachment(props.detail.id, part);
-    downloadFileFromBlobPart({ fileName: name, source: data });
-  } finally {
-    downloadingPart.value = '';
-  }
-}
-
 // 邮件正文使用独立沙箱，链接在新窗口打开，外部图片由用户选择加载
 const mailHtml = computed(
   () =>
-    `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; img-src data: ${showExternalImages.value ? 'http: https:' : ''}; base-uri &#39;none&#39;; form-action &#39;none&#39;"><base target="_blank"><style>body{font:14px/1.7 sans-serif;padding:20px;overflow-wrap:anywhere}table,img{max-width:100%}pre{white-space:pre-wrap}</style></head><body>` +
-    (props.detail?.content || '') +
-    '</body></html>',
+    `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; img-src data: ${showExternalImages.value ? 'http: https:' : ''}; base-uri &#39;none&#39;; form-action &#39;none&#39;"><base target="_blank"><style>body{font:14px/1.7 sans-serif;padding:20px;overflow-wrap:anywhere}table,img{max-width:100%}pre{white-space:pre-wrap}</style></head><body>${
+      props.detail?.content || ''
+    }</body></html>`,
 );
 </script>
 
@@ -72,7 +58,9 @@ const mailHtml = computed(
       <div class="mt-3 break-words text-[13px] leading-6 text-muted-foreground">
         <div>发件人：{{ detail.sender }}</div>
         <div>收件人：{{ detail.recipients?.join(', ') }}</div>
-        <div v-if="detail.ccs?.length">抄送人：{{ detail.ccs?.join(', ') }}</div>
+        <div v-if="detail.ccs?.length">
+          抄送人：{{ detail.ccs?.join(', ') }}
+        </div>
         <div>时间：{{ formatDate(detail.receiveTime) }}</div>
       </div>
       <div class="mt-3 flex flex-wrap gap-2">
@@ -112,18 +100,21 @@ const mailHtml = computed(
           {{ folderKey === OA_MAIL_FOLDER_KEY.TRASH ? '彻底删除' : '删除' }}
         </Button>
       </div>
-      <div v-if="detail.attachments?.length" class="mt-3 text-[13px]">
+      <div
+        v-if="detail.id && detail.attachments?.length"
+        class="mt-3 text-[13px]"
+      >
         <span>附件：</span>
-        <Button
+        <FilePreviewButton
           v-for="attachment in detail.attachments"
-          :key="attachment.part"
-          :loading="downloadingPart === attachment.part"
+          :key="`${detail.id}:${attachment.part}`"
+          :load="
+            () => downloadMailMessageAttachment(detail!.id!, attachment.part)
+          "
+          :name="attachment.name"
+          show-name
           size="small"
-          type="link"
-          @click="downloadAttachment(attachment.part, attachment.name)"
-        >
-          {{ attachment.name }}
-        </Button>
+        />
       </div>
     </div>
     <!-- 正文沿用邮件自身排版，外层不叠加内边距 -->

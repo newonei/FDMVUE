@@ -65,13 +65,16 @@ export function getUnboundRosterAccounts(
     params: { companyId, deptId, afterId },
   });
 }
+export type RosterImportMode = 'ENTRY' | 'EXISTING_STAFF';
 export interface RosterInput {
   companyId: number;
   deptId: number;
   evidenceRef: string;
+  importMode?: RosterImportMode;
   rows: RosterRow[];
 }
 export interface RosterPreview {
+  importMode?: RosterImportMode;
   previewHash?: null | string;
   lines: {
     accountName?: string;
@@ -94,6 +97,8 @@ export interface RosterReceiptLine {
   name: null | string;
   entryPost: null | string;
   entryDate: null | string;
+  effectiveDate?: null | string;
+  reason?: null | RosterImportMode;
 }
 export function getRosterReceiptLines(
   companyId: number,

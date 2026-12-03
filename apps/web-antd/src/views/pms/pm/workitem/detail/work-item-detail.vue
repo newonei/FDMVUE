@@ -33,6 +33,7 @@ import {
   updateWorkItem,
   updateWorkItemStatus,
 } from '#/api/pms/pm/workitem';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 import IterationSelect from '#/views/pms/pm/iteration/components/iteration-select.vue';
 import ProjectMemberSelect from '#/views/pms/pm/project/components/project-member-select.vue';
 import {
@@ -331,16 +332,14 @@ const [Drawer, drawerApi] = useVbenDrawer({
           <section v-if="workItem?.fileUrls?.length" class="mb-7">
             <h3 class="mb-3 mt-0 text-base font-semibold">附件</h3>
             <div class="flex flex-wrap gap-2.5">
-              <a
+              <FilePreviewButton
                 v-for="fileUrl in workItem.fileUrls"
                 :key="fileUrl"
-                class="rounded border border-solid border-border px-2.5 py-1.5 text-primary"
-                :href="fileUrl"
-                target="_blank"
-              >
-                <IconifyIcon class="mr-1.5" icon="lucide:paperclip" />
-                {{ getFileNameFromUrl(fileUrl) }}
-              </a>
+                :name="getFileNameFromUrl(fileUrl)"
+                :url="fileUrl"
+                show-name
+                type="default"
+              />
             </div>
           </section>
 

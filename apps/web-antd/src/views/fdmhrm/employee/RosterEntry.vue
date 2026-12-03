@@ -17,6 +17,7 @@ import { getHrmUserOptions } from '#/api/fdmhrm/directory';
 
 const props = defineProps<{
   companyId: number;
+  dateLabel?: string;
   deptId: number;
   disabled: boolean;
   postId?: number;
@@ -107,12 +108,15 @@ function add() {
           :options="posts"
           :field-names="{ label: 'label', value: 'id' }"
       /></label>
-      <label>生效日<DatePicker v-model:value="date" value-format="YYYY-MM-DD" /></label>
+      <label>{{ dateLabel ?? '生效日'
+        }}<DatePicker v-model:value="date" value-format="YYYY-MM-DD" /></label>
     </Space>
     <div v-if="seed" class="my-3">
       <p>
         待核账号 {{ seed.accountId }} ·
-        {{ seed.accountName }}。请根据核准名单填写工号、生效日和正式主岗。
+        {{ seed.accountName }}。请根据核准名单填写工号、{{
+          dateLabel ?? '生效日'
+        }}和正式主岗。
       </p>
       <Space v-if="sourcePosts.length" wrap>
         <span>当前账号关联的岗位</span>

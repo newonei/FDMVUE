@@ -12,6 +12,7 @@ import {
   FILE_PASTE_HINT,
   takePastedFiles,
 } from '#/components/upload/clipboard-files';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 
 /**
  * 提生产需求的「AI 识别」：上传附件（Excel、Word、PDF、图片、文本）或粘贴聊天文字，连同提示词交给 AI，
@@ -88,8 +89,12 @@ function pasteFiles(event: ClipboardEvent) {
   if (selected.length > 0) addFiles(selected);
 }
 
+function fileIndex(uid: string) {
+  return Number(uid.split('-')[0]);
+}
+
 function removeFile(file: { uid: string }) {
-  const index = Number(file.uid.split('-')[0]);
+  const index = fileIndex(file.uid);
   files.value = files.value.filter((_, i) => i !== index);
 }
 
@@ -180,6 +185,19 @@ defineExpose({ reset });
         :multiple="true"
         @remove="removeFile"
       >
+        <template #itemRender="{ file, actions }">
+          <div class="flex items-center gap-2">
+            <FilePreviewButton
+              :file="files[fileIndex(file.uid)]"
+              :name="file.name"
+              show-name
+              size="small"
+            />
+            <Button danger size="small" type="link" @click="actions.remove">
+              移除
+            </Button>
+          </div>
+        </template>
         <p class="m-0 py-1 text-xs text-muted-foreground">
           点击或拖进来（最多 {{ MAX_FILES }} 个，每个不超过 {{ MAX_MB }}MB；Excel、Word、PDF、图片、文本）
         </p>

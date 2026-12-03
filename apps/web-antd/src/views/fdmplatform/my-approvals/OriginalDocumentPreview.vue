@@ -184,13 +184,13 @@ onBeforeUnmount(() => sequence++);
         />
         <ul v-if="files.length" class="source-files">
           <li v-for="file in files" :key="file.key">
-            <span>{{ file.name }}</span>
+            <FilePreviewButton
+              :load="file.read"
+              :name="file.name"
+              show-name
+              size="small"
+            />
             <div>
-              <FilePreviewButton
-                :load="file.read"
-                :name="file.name"
-                size="small"
-              />
               <Button
                 :disabled="!!downloading && downloading !== file.key"
                 :loading="downloading === file.key"

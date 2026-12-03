@@ -1,9 +1,11 @@
 <script lang="ts" setup>
 import type { HrmPerformanceAssessmentApi } from '#/api/hrm/performance/assessment';
 
-import { formatDateTime } from '@vben/utils';
+import { formatDateTime, getFileNameFromUrl } from '@vben/utils';
 
 import { Timeline, TimelineItem } from 'ant-design-vue';
+
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 
 defineOptions({ name: 'HrmPerformanceProcessRecordTimeline' });
 
@@ -22,16 +24,14 @@ defineProps<{
       </div>
       <div v-if="record.content" class="mt-1">{{ record.content }}</div>
       <div v-if="record.fileUrls?.length" class="mt-2 flex flex-wrap gap-2">
-        <a
+        <FilePreviewButton
           v-for="(url, fileIndex) in record.fileUrls"
           :key="fileIndex"
-          :href="url"
-          class="text-primary"
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          附件 {{ fileIndex + 1 }}
-        </a>
+          :name="getFileNameFromUrl(url)"
+          :url="url"
+          show-name
+          size="small"
+        />
       </div>
     </TimelineItem>
   </Timeline>

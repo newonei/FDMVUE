@@ -196,18 +196,19 @@ watch(() => props.view.id, load, { immediate: true });
           :status="statusFor('PURCHASE_INVOICE', record.id)"
         />
         <template v-else-if="column.key === 'file' && record.file">
+          <FilePreviewButton
+            show-name
+            :name="record.file.name"
+            size="small"
+            :load="() => downloadPurchaseInvoiceFile(record.id)"
+          />
           <Button
             type="link"
             size="small"
             @click="download(record as PurchaseInvoice)"
           >
-            {{ record.file.name }}
+            下载
           </Button>
-          <FilePreviewButton
-            :name="record.file.name"
-            size="small"
-            :load="() => downloadPurchaseInvoiceFile(record.id)"
-          />
         </template>
         <span v-else-if="column.key === 'type'">{{
           TYPE_NAMES[record.invoiceType as PurchaseInvoice['invoiceType']]

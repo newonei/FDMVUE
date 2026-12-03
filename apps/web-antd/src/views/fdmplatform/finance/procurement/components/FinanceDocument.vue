@@ -109,6 +109,7 @@ const canUpload = ref(false);
 const enabled = ref(false);
 const formRef = ref<InstanceType<typeof FinanceForm>>();
 const reimbursementRef = ref<InstanceType<typeof ReimbursementForm>>();
+const reimbursementInfoOpen = ref(false);
 const userNames = ref<Record<string, string>>({});
 const fileInput = ref<HTMLInputElement>();
 const attachmentPreview = ref<InstanceType<typeof AttachmentPreview>>();
@@ -167,6 +168,12 @@ const editable = computed(
   () =>
     !record.value ||
     (!paymentView.value && record.value.allowedActions.includes('UPDATE')),
+);
+const showReimbursementEditor = computed(
+  () => editable.value && type.value === 'REIMBURSEMENT',
+);
+const showDocumentInfo = computed(
+  () => !showReimbursementEditor.value || reimbursementInfoOpen.value,
 );
 const actions = computed(
   () =>
@@ -296,6 +303,7 @@ watch(
   () => {
     actionOpen.value = false;
     related.value = undefined;
+    reimbursementInfoOpen.value = false;
     if (props.open) void load();
     else sequence++;
   },
@@ -700,6 +708,10 @@ async function download(file: ProcurementFinanceFile) {
 async function previewAttachment(file: ProcurementFinanceFile) {
   const id = record.value?.id;
   if (!id || previewingFile.value) return;
+  if (!filePreviewKind(file.name)) {
+    attachmentPreview.value?.show(undefined, file.name, () => download(file));
+    return;
+  }
   const run = sequence;
   previewingFile.value = file.id;
   try {
@@ -830,7 +842,19 @@ const drawerTitle = computed(() => {
     :keyboard="!busy && !childOpen"
     @close="close"
   >
-    <Space direction="vertical" size="middle" style="width: 100%">
+    <template v-if="showReimbursementEditor && record" #extra>
+      <Button
+        size="small"
+        :disabled="busy || childOpen"
+        @click="reimbursementInfoOpen = !reimbursementInfoOpen"
+      >
+        {{ reimbursementInfoOpen ? '返回填写' : '单据资料' }}
+      </Button>
+    </template>
+    <div
+      class="finance-document-content"
+      :class="{ 'reimbursement-document': !showDocumentInfo && !loading }"
+    >
       <Alert v-if="pageError" type="error" :message="pageError" /><Alert
         v-if="loading"
         type="info"
@@ -849,6 +873,7 @@ const drawerTitle = computed(() => {
         />
         <DocumentApprovalPanel
           v-if="
+            showDocumentInfo &&
             record &&
             (record.type === 'REIMBURSEMENT' || record.type === 'PAYMENT')
           "
@@ -860,7 +885,7 @@ const drawerTitle = computed(() => {
           @changed="reloadAfterApproval"
         />
         <AiCheckPanel
-          v-if="open && record"
+          v-if="showDocumentInfo && open && record"
           :doc-type="procurementFinanceAiCheckTypes[record.type]"
           :doc-id="record.id"
           :revision="record.version"
@@ -995,7 +1020,8 @@ const drawerTitle = computed(() => {
           :message="`被退回：${returnReason || '请修改后重新提交。'}`"
         />
         <ReimbursementForm
-          v-if="editable && type === 'REIMBURSEMENT'"
+          v-if="showReimbursementEditor"
+          v-show="!showDocumentInfo"
           ref="reimbursementRef"
           :record="record"
           :context="context"
@@ -1118,6 +1144,7 @@ const drawerTitle = computed(() => {
         </template>
         <Space
           v-if="
+            showDocumentInfo &&
             type === 'REIMBURSEMENT' &&
             editable &&
             reimbursementDraftActions.length
@@ -1135,7 +1162,7 @@ const drawerTitle = computed(() => {
           </Button>
         </Space>
         <Card
-          v-if="record"
+          v-if="showDocumentInfo && record"
           :title="paymentView ? '银行回单 / 凭证' : '凭证附件'"
           size="small"
         >
@@ -1164,7 +1191,19 @@ const drawerTitle = computed(() => {
             ]"
           >
             <template #bodyCell="{ column, record: file }">
-              <template v-if="column.key === 'action' && record">
+              <Button
+                v-if="column.dataIndex === 'name' && record"
+                type="link"
+                size="small"
+                class="max-w-full !px-0"
+                :title="file.name"
+                :disabled="busy || childOpen"
+                :loading="previewingFile === file.id"
+                @click.stop="previewAttachment(file as ProcurementFinanceFile)"
+              >
+                <span class="block truncate">{{ file.name }}</span>
+              </Button>
+              <template v-else-if="column.key === 'action' && record">
                 <AttachmentActions
                   :name="file.name"
                   :context-key="record.id"
@@ -1190,7 +1229,7 @@ const drawerTitle = computed(() => {
             @download="downloadBlob"
           />
 </Card><Card
-          v-if="record?.sourceAttachments?.length"
+          v-if="showDocumentInfo && record?.sourceAttachments?.length"
           title="原付款来源凭据"
           size="small"
         >
@@ -1204,32 +1243,34 @@ const drawerTitle = computed(() => {
             ]"
           >
             <template #bodyCell="{ column, record: file }">
-              <template
+              <FilePreviewButton
                 v-if="
+                  column.dataIndex === 'name' &&
+                  record?.sourceAttachmentDocumentId
+                "
+                show-name
+                :name="file.name"
+                :load="
+                  () =>
+                    downloadBusinessDocumentFile(
+                      record!.sourceAttachmentDocumentId!,
+                      file.id,
+                    )
+                "
+              />
+              <Button
+                v-else-if="
                   column.key === 'action' && record?.sourceAttachmentDocumentId
                 "
+                type="link"
+                @click="downloadSource(file as BusinessDocumentFile)"
               >
-                <FilePreviewButton
-                  :name="file.name"
-                  :load="
-                    () =>
-                      downloadBusinessDocumentFile(
-                        record!.sourceAttachmentDocumentId!,
-                        file.id,
-                      )
-                  "
-                />
-                <Button
-                  type="link"
-                  @click="downloadSource(file as BusinessDocumentFile)"
-                >
-                  下载
-                </Button>
-              </template>
+                下载
+              </Button>
             </template>
           </Table>
 </Card><Card
-          v-if="record && rows(record.reversals).length"
+          v-if="showDocumentInfo && record && rows(record.reversals).length"
           title="已登记退款与冲销"
           size="small"
         >
@@ -1242,7 +1283,7 @@ const drawerTitle = computed(() => {
               { key: 'reason', title: '原因' },
             ]"
           />
-</Card><Card v-if="record" title="操作记录" size="small">
+</Card><Card v-if="showDocumentInfo && record" title="操作记录" size="small">
           <RecordTable
             :data="
               rows(record.history).map((entry) => ({
@@ -1272,7 +1313,8 @@ const drawerTitle = computed(() => {
           />
         </Card>
       </template>
-</Space><ActionDialog
+    </div>
+    <ActionDialog
       :open="actionOpen"
       :definition="actionDefinition"
       :saving="saving"
@@ -1335,3 +1377,23 @@ const drawerTitle = computed(() => {
     @updated="relatedUpdated"
   />
 </template>
+
+<style scoped>
+.finance-document-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+
+.reimbursement-document {
+  height: 100%;
+}
+
+.reimbursement-document > :deep(.reimbursement-editor) {
+  flex: 1 0 0;
+  min-width: 0;
+  min-height: min(100%, 24rem);
+}
+</style>

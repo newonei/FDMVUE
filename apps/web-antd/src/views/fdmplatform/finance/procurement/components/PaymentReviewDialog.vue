@@ -276,9 +276,10 @@ async function confirm() {
             <p class="text-xs text-muted-foreground">{{ FILE_PASTE_HINT }}</p>
             <ul v-if="files.length > 0">
               <li v-for="(file, index) in files" :key="`${file.name}-${index}`">
-                {{ file.name }}
                 <FilePreviewButton
+                  show-name
                   size="small"
+                  :disabled="saving"
                   :name="file.name"
                   :file="file"
                 />

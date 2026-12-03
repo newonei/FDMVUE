@@ -317,9 +317,10 @@ async function submit(chosen: File | undefined) {
       </Button>
       <span class="muted">{{ FILE_PASTE_HINT }}</span>
       <span v-if="file || kept" class="attachment">
-        <span class="name">{{ file?.name ?? invoice?.file?.name }}</span>
         <FilePreviewButton
+          show-name
           size="small"
+          :disabled="saving"
           :name="file?.name ?? invoice?.file?.name ?? ''"
           :file="file"
           :load="
@@ -461,10 +462,6 @@ async function submit(chosen: File | undefined) {
   gap: 10px;
   align-items: center;
   font-size: 13px;
-}
-
-.name {
-  font-weight: 500;
 }
 
 .attachment {

@@ -28,12 +28,17 @@ vi.mock('../../../components/attachment-preview', () => ({
 }));
 vi.mock('../../../components/FilePreviewButton.vue', () => ({
   default: defineComponent({
-    props: { disabled: Boolean, name: { type: String, default: '' } },
+    props: {
+      disabled: Boolean,
+      name: { type: String, default: '' },
+      showName: Boolean,
+      load: Function,
+    },
     setup: (props) => () =>
       h(
         'button',
-        { disabled: props.disabled, 'aria-label': `预览 ${props.name}` },
-        '预览',
+        { disabled: props.disabled, onClick: () => props.load?.() },
+        props.showName ? props.name : '预览',
       ),
   }),
 }));
@@ -415,6 +420,8 @@ describe('采购单文件归档与盖章上传', () => {
       order([latest], [latest, signature]),
     );
     const rows = [...host.querySelectorAll('.file-row')];
+    const exportPreview = button(rows[0] as HTMLElement, latest.name);
+    const signedPreview = button(rows[1] as HTMLElement, signature.name);
     const exportDelete = button(rows[0] as HTMLElement, '删除');
     const signedDelete = button(rows[1] as HTMLElement, '删除');
     expect(exportDelete.disabled).toBe(true);
@@ -423,6 +430,8 @@ describe('采购单文件归档与盖章上传', () => {
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(signature);
     state.value.saving = true;
     await settle();
+    expect(exportPreview.disabled).toBe(true);
+    expect(signedPreview.disabled).toBe(true);
     expect(
       [
         ...host.querySelectorAll<HTMLButtonElement>('.file-actions button'),

@@ -4,9 +4,9 @@ import type { HrmEmployeeContractApi } from '#/api/hrm/employee/contract';
 
 import { useVbenModal } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
-import { getFileNameFromUrl, openWindow } from '@vben/utils';
+import { getFileNameFromUrl } from '@vben/utils';
 
-import { Button, message } from 'ant-design-vue';
+import { message } from 'ant-design-vue';
 
 import { ACTION_ICON, TableAction, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -15,6 +15,7 @@ import {
 } from '#/api/hrm/employee/contract';
 import { DictTag } from '#/components/dict-tag';
 import { $t } from '#/locales';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 
 import { useContractGridColumns } from '../data';
 import ContractForm from './contract-form.vue';
@@ -79,15 +80,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
       </template>
       <template #files="{ row }">
         <div v-if="row.fileUrls?.length" class="flex flex-col items-start">
-          <Button
+          <FilePreviewButton
             v-for="url in row.fileUrls"
             :key="url"
-            type="link"
-            class="!h-auto !px-0"
-            @click="openWindow(url)"
-          >
-            {{ getFileNameFromUrl(url) }}
-          </Button>
+            :name="getFileNameFromUrl(url)"
+            :url="url"
+            show-name
+            size="small"
+          />
         </div>
         <span v-else>-</span>
       </template>

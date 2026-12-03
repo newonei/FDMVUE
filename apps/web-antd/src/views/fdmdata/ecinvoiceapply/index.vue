@@ -22,6 +22,7 @@ import {
 } from '#/api/fdmdata/ecinvoiceapply';
 import { FileDropZone } from '#/components/upload-task';
 import { $t } from '#/locales';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 
 import { formatInvoiceStatus, useGridColumns, useGridFormSchema } from './data';
 import {
@@ -260,6 +261,12 @@ function buildAttachmentDownloadUrl(url: string, fileName: string) {
   }
 }
 
+function invoiceAttachmentName(row: FdmdataEcInvoiceApplyApi.EcInvoiceApply) {
+  return sanitizeAttachmentFileName(
+    row.invoiceFileName?.trim() || `发票-${row.tid || row.id || '附件'}.pdf`,
+  );
+}
+
 function handleDownloadInvoicePdf(
   row: FdmdataEcInvoiceApplyApi.EcInvoiceApply,
 ) {
@@ -268,10 +275,7 @@ function handleDownloadInvoicePdf(
     message.warning('当前记录还没有上传发票附件');
     return;
   }
-  const fallbackName = `发票-${row.tid || row.id || '附件'}.pdf`;
-  const fileName = sanitizeAttachmentFileName(
-    row.invoiceFileName?.trim() || fallbackName,
-  );
+  const fileName = invoiceAttachmentName(row);
   const link = document.createElement('a');
   link.href = buildAttachmentDownloadUrl(url, fileName);
   link.download = fileName;
@@ -490,17 +494,22 @@ const [Grid, gridApi] = useVbenVxeGrid({
           </div>
         </template>
         <template #attachment="{ row }">
-          <Button
-            v-if="row.invoiceFileUrl"
-            size="small"
-            type="link"
-            @click="handleDownloadInvoicePdf(row)"
-          >
-            <template #icon>
-              <IconifyIcon icon="lucide:paperclip" />
-            </template>
-            下载
-          </Button>
+          <div v-if="row.invoiceFileUrl?.trim()" class="flex items-center">
+            <FilePreviewButton
+              :name="invoiceAttachmentName(row)"
+              :url="row.invoiceFileUrl.trim()"
+              file-type="application/pdf"
+              show-name
+              size="small"
+            />
+            <Button
+              size="small"
+              type="link"
+              @click="handleDownloadInvoicePdf(row)"
+            >
+              下载
+            </Button>
+          </div>
           <span v-else class="text-muted-foreground">-</span>
         </template>
         <template #actions="{ row }">

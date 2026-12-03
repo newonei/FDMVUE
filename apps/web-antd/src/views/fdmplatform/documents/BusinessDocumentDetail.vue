@@ -226,6 +226,10 @@ async function transfer(
   file: BusinessDocumentFile,
   mode: 'download' | 'preview',
 ) {
+  if (mode === 'preview' && !filePreviewKind(file.name)) {
+    preview.value?.show(undefined, file.name, () => transfer(file, 'download'));
+    return;
+  }
   const run = sequence;
   try {
     const blob = await downloadBusinessDocumentFile(file.documentId, file.id);
@@ -758,13 +762,25 @@ async function submit(
               row-key="id"
               size="small"
               :columns="[
-                { title: '文件', dataIndex: 'name', ellipsis: true },
+                { title: '文件', key: 'name', ellipsis: true },
                 { title: '大小', key: 'size', width: 90 },
                 { title: '操作', key: 'action', width: 74 },
               ]"
             >
               <template #bodyCell="{ column, record: file }">
-                <span v-if="column.key === 'size'">
+                <Button
+                  v-if="column.key === 'name'"
+                  type="link"
+                  class="!h-auto max-w-full truncate !p-0 text-left"
+                  :disabled="saving"
+                  :title="file.name"
+                  @click.stop="
+                    transfer(file as BusinessDocumentFile, 'preview')
+                  "
+                >
+                  {{ file.name }}
+                </Button>
+                <span v-else-if="column.key === 'size'">
                   {{ attachmentSize(Number(file.size)) }}
                 </span>
                 <AttachmentActions

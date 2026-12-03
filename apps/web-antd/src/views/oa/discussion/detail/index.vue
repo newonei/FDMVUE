@@ -6,7 +6,7 @@ import { useRoute } from 'vue-router';
 
 import { ContentWrap, Page } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
-import { formatDate } from '@vben/utils';
+import { formatDate, getFileNameFromUrl } from '@vben/utils';
 
 import { Avatar, Button, Divider, Popover, Spin } from 'ant-design-vue';
 
@@ -15,6 +15,7 @@ import {
   createDiscussionLike,
   deleteDiscussionLike,
 } from '#/api/oa/discussion/like';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 import { OA_DISCUSSION_TYPE } from '#/views/oa/utils/constants';
 
 import Reply from './modules/reply.vue';
@@ -40,11 +41,9 @@ async function handleDiscussionLike() {
   }
   likeLoading.value = true;
   try {
-    if (detail.value.liked) {
-      await deleteDiscussionLike(detail.value.id);
-    } else {
-      await createDiscussionLike(detail.value.id);
-    }
+    await (detail.value.liked
+      ? deleteDiscussionLike(detail.value.id)
+      : createDiscussionLike(detail.value.id));
     await getDetail();
   } finally {
     likeLoading.value = false;
@@ -92,17 +91,19 @@ watch(
             v-dompurify-html="detail.content || ''"
           ></div>
           <!-- 附件 -->
-          <div v-if="detail.fileUrls?.length" class="border-border mt-4 border-t pt-3">
+          <div
+            v-if="detail.fileUrls?.length"
+            class="border-border mt-4 border-t pt-3"
+          >
             <h3 class="mb-3 mt-0 text-sm font-medium">附件</h3>
-            <a
-              v-for="(url, index) in detail.fileUrls"
+            <FilePreviewButton
+              v-for="url in detail.fileUrls"
               :key="url"
-              class="text-primary mr-4"
-              :href="url"
-              target="_blank"
-            >
-              附件 {{ index + 1 }}
-            </a>
+              :name="getFileNameFromUrl(url)"
+              :url="url"
+              show-name
+              size="small"
+            />
           </div>
           <!-- 投票 -->
           <Vote
@@ -140,7 +141,9 @@ watch(
                 :icon="detail.liked ? 'mdi:thumb-up' : 'mdi:thumb-up-outline'"
                 class="mr-1"
               />
-              {{ detail.liked ? '取消点赞' : '点赞' }}（{{ detail.likeCount || 0 }}）
+              {{ detail.liked ? '取消点赞' : '点赞' }}（{{
+                detail.likeCount || 0
+              }}）
             </Button>
           </div>
           <!-- 点赞人摘要 -->

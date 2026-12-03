@@ -184,6 +184,21 @@ async function set(node: Element, label: string, value: string) {
 }
 
 describe('员工花名册和任职时间线', () => {
+  it('首段在岗确认显示确认日，且不会把该日期当作实际入职日', async () => {
+    const root = await mount();
+    api.get.mockResolvedValueOnce({
+      ...employee,
+      history: [
+        { ...primary, startDate: '2026-02-25', reason: 'EXISTING_STAFF' },
+      ],
+    });
+    await click(root, '查看档案');
+    const timeline = root.querySelector('.timeline')!;
+    expect(timeline.textContent).toContain('存量在岗登记');
+    expect(timeline.textContent).toContain('在岗确认日 2026-02-25');
+    expect(timeline.textContent).toContain('未记录实际入职日期');
+    expect(timeline.textContent).not.toContain('EXISTING_STAFF');
+  });
   it('从岗位目录打开时首屏按对应岗位、同一截止日期查询', async () => {
     await mount('/employees?postId=101&asOf=2026-05-31');
     expect(api.get).toHaveBeenCalledWith('/fdmhrm/employee/page', {

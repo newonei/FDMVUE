@@ -73,6 +73,8 @@ const emit = defineEmits<{
   submit: [payload: Record<string, unknown>];
 }>();
 const root = ref<HTMLElement>();
+const section = ref<'expenses' | 'payment'>('expenses');
+const lineDetail = ref<{ key: string; kind: 'source' | 'voucher' }>();
 const form = reactive(reimbursementDraft({}, newIdempotencyKey));
 const me = ref<ExpenseContext>();
 const reimbursementGroup = computed(() =>
@@ -96,13 +98,12 @@ const productChoices = reactive<
   Record<string, { label: string; value: string }[]>
 >({});
 const total = computed(() => reimbursementTotal(form));
+const categoryOptions = expenseCategories.filter(
+  ({ value }) => value !== 'PURCHASE',
+);
 const pending = computed(() => reimbursementFiles(form));
 const attachmentCount = computed(() =>
-  form.expenses.reduce(
-    (count, line) =>
-      count + line.evidenceRefs.length + line.pendingFiles.length,
-    0,
-  ),
+  form.expenses.reduce((count, line) => count + voucherCount(line), 0),
 );
 const filesById = computed(
   () => new Map(props.files.map((file) => [file.id, file])),
@@ -145,6 +146,34 @@ function sourceKey(line: ReimbursementLine) {
   return line.orderId
     ? `order:${line.contractId}:${line.orderId}`
     : `contract:${line.contractId}`;
+}
+function sourceLabel(line: ReimbursementLine) {
+  return sourceLabels[sourceKey(line)] || '已关联单据';
+}
+function voucherCount(line: ReimbursementLine) {
+  return line.evidenceRefs.length + line.pendingFiles.length;
+}
+function showsDetail(line: ReimbursementLine, kind: 'source' | 'voucher') {
+  return (
+    lineDetail.value?.key === line.localKey && lineDetail.value.kind === kind
+  );
+}
+function detailId(line: ReimbursementLine, kind: 'source' | 'voucher') {
+  return `expense-${line.localKey}-${kind}`;
+}
+async function toggleDetail(
+  line: ReimbursementLine,
+  kind: 'source' | 'voucher',
+) {
+  if (showsDetail(line, kind)) {
+    lineDetail.value = undefined;
+    return;
+  }
+  lineDetail.value = { key: line.localKey, kind };
+  await nextTick();
+  document
+    .querySelector(`#${CSS.escape(detailId(line, kind))}`)
+    ?.scrollIntoView({ block: 'nearest' });
 }
 function productOptions(line: ReimbursementLine) {
   return productChoices[sourceKey(line)] ?? [];
@@ -196,6 +225,7 @@ watch(
     );
     pageError.value = '';
     errorField.value = '';
+    lineDetail.value = undefined;
     markSaved();
     for (const line of form.expenses) void loadSource(line);
     applyPayeeDefaults();
@@ -204,23 +234,31 @@ watch(
 );
 watch(pending, (files) => emit('pendingFiles', files), { immediate: true });
 onMounted(loadOptions);
-function addLine() {
-  form.expenses.push(
-    reimbursementLine(newIdempotencyKey(), {
-      contractId: form.contractId,
-      orderId: form.orderId,
-    }),
-  );
-  void loadSource(form.expenses.at(-1)!);
+async function addLine() {
+  const line = reimbursementLine(newIdempotencyKey(), {
+    contractId: form.contractId,
+    orderId: form.orderId,
+  });
+  form.expenses.push(line);
+  lineDetail.value = undefined;
+  void loadSource(line);
+  await focusField(`line-${line.localKey}-date`);
 }
-function duplicate(index: number) {
+async function duplicate(index: number) {
   const line = form.expenses[index];
-  if (line)
-    form.expenses.splice(
-      index + 1,
-      0,
-      copyReimbursementLine(line, newIdempotencyKey()),
-    );
+  if (!line) return;
+  const copy = copyReimbursementLine(line, newIdempotencyKey());
+  form.expenses.splice(index + 1, 0, copy);
+  await focusField(`line-${copy.localKey}-amount`);
+}
+function removeLine(index: number) {
+  const [line] = form.expenses.splice(index, 1);
+  if (!line) return;
+  if (lineDetail.value?.key === line.localKey) lineDetail.value = undefined;
+  if (errorField.value.startsWith(`line-${line.localKey}-`)) {
+    errorField.value = '';
+    pageError.value = '';
+  }
 }
 function openPicker(line: ReimbursementLine, type: 'CONTRACT' | 'ORDER') {
   pickerKey.value = line.localKey;
@@ -293,10 +331,15 @@ async function download(fileId: string) {
     pageError.value = errorText(error);
   }
 }
-function scrollTo(section: string) {
-  root.value
-    ?.querySelector<HTMLElement>(`[data-section="${section}"]`)
-    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+async function focusField(name: string) {
+  await nextTick();
+  const field = root.value?.querySelector<HTMLElement>(
+    `[data-field="${name}"]`,
+  );
+  field?.scrollIntoView({ block: 'nearest' });
+  field
+    ?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button')
+    ?.focus({ preventScroll: true });
 }
 function validation(field: string) {
   return errorField.value === field
@@ -314,12 +357,23 @@ async function save(submit = false) {
   pageError.value = error?.message ?? submissionFilesError(pending.value);
   errorField.value = error?.field ?? '';
   if (pageError.value) {
-    await nextTick();
-    const field = root.value?.querySelector<HTMLElement>(
-      `[data-field="${errorField.value}"]`,
+    const field = errorField.value;
+    const line = form.expenses.find(({ localKey }) =>
+      field.startsWith(`line-${localKey}-`),
     );
-    field?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    field?.querySelector<HTMLElement>('input, textarea, button')?.focus();
+    if (line || field === 'expenses') {
+      section.value = 'expenses';
+      if (line && field.endsWith('-file')) {
+        lineDetail.value = { key: line.localKey, kind: 'voucher' };
+      } else if (line && /-(product|source)$/.test(field)) {
+        lineDetail.value = { key: line.localKey, kind: 'source' };
+      }
+    } else if (
+      ['advanceUserName', 'payeeAccount', 'payeeName'].includes(field)
+    ) {
+      section.value = 'payment';
+    }
+    if (field) await focusField(field);
     return;
   }
   if (submit) emit('submit', payload());
@@ -330,198 +384,254 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
 
 <template>
   <div ref="root" class="reimbursement-editor">
-    <header class="editor-bar">
-      <div>
-        <span v-if="reimbursementGroup" class="editor-kicker">
-          {{ reimbursementGroupLabels[reimbursementGroup] }}
-        </span>
-        <h2>{{ record ? '编辑报销单' : '新建费用报销' }}</h2>
+    <Form layout="vertical" class="editor-form">
+      <div class="editor-basic">
+        <div class="editor-meta">
+          <span v-if="reimbursementGroup" class="group-label">
+            {{ reimbursementGroupLabels[reimbursementGroup] }}
+          </span>
+          <span>申请人 {{ applicant
+            }}<template v-if="applicantDept">
+              · {{ applicantDept }}</template></span>
+          <span>{{ applicationDate }}</span>
+        </div>
+        <div class="basic-fields">
+          <Form.Item
+            label="报销主题"
+            required
+            data-field="name"
+            v-bind="validation('name')"
+          >
+            <Input
+              v-model:value="form.name"
+              :disabled="saving"
+              :maxlength="200"
+              placeholder="例如：办公用品采购"
+              aria-label="报销主题"
+            />
+          </Form.Item>
+          <Form.Item
+            label="报销币种"
+            required
+            data-field="currency"
+            v-bind="validation('currency')"
+          >
+            <Select
+              v-model:value="form.currency"
+              :disabled="saving"
+              :options="currencyOptions"
+              show-search
+              option-filter-prop="label"
+              aria-label="报销币种"
+            />
+          </Form.Item>
+        </div>
       </div>
-      <div class="editor-actions">
-        <Button :disabled="saving" :loading="saving" @click="save()">
-          保存草稿
-</Button><Button
-          type="primary"
-          :disabled="saving || !reimbursementGroup"
-          :loading="saving"
-          @click="save(true)"
+      <Alert
+        v-if="pageError"
+        :message="pageError"
+        type="error"
+        show-icon
+        class="editor-alert"
+      />
+      <Alert
+        v-if="lookupError"
+        :message="lookupError"
+        type="warning"
+        show-icon
+        class="editor-alert"
+      >
+        <template #action>
+          <Button size="small" :loading="loadingOptions" @click="loadOptions">
+            重新加载
+          </Button>
+        </template>
+      </Alert>
+
+      <div class="editor-toolbar">
+        <nav class="section-nav" aria-label="报销单填写区域">
+          <button
+            type="button"
+            :aria-pressed="section === 'expenses'"
+            @click="section = 'expenses'"
+          >
+            费用明细 <span>{{ form.expenses.length }}</span>
+          </button>
+          <button
+            type="button"
+            :aria-pressed="section === 'payment'"
+            @click="section = 'payment'"
+          >
+            收款与说明
+          </button>
+        </nav>
+        <Button
+          v-if="section === 'expenses'"
+          size="small"
+          :disabled="saving"
+          @click="addLine"
         >
-          提交审批
+          ＋ 添加费用
         </Button>
       </div>
-    </header>
-    <Alert
-      v-if="pageError"
-      :message="pageError"
-      type="error"
-      show-icon
-      class="editor-alert"
-    />
-    <Alert
-      v-if="lookupError"
-      :message="lookupError"
-      type="warning"
-      show-icon
-      class="editor-alert"
-    >
-      <template #action>
-        <Button size="small" :loading="loadingOptions" @click="loadOptions">
-          重新加载
-        </Button>
-      </template>
-    </Alert>
-    <nav class="section-nav" aria-label="报销单章节">
-      <Button type="text" @click="scrollTo('basic')">基本信息</Button><Button type="text" @click="scrollTo('expenses')">
-        费用明细 <span>{{ form.expenses.length }}</span>
-</Button><Button type="text" @click="scrollTo('payment')">收款信息</Button>
-    </nav>
-    <div class="editor-layout">
-      <Form layout="vertical" class="editor-main">
-        <section class="editor-section" data-section="basic">
-          <div class="section-title">
-            <span>01</span>
-            <h3>基本信息</h3>
-            <small>付款公司由财务审核时确认</small>
-          </div>
-          <div class="field-grid">
+
+      <section
+        v-show="section === 'expenses'"
+        class="expense-list"
+        aria-label="费用明细"
+      >
+        <div
+          v-if="form.expenses.length"
+          class="expense-grid expense-columns"
+          aria-hidden="true"
+        >
+          <span>序号</span>
+          <span>费用日期 <em>*</em></span>
+          <span>费用类别 <em>*</em></span>
+          <span>金额（{{ form.currency }}） <em>*</em></span>
+          <span>用途说明</span>
+          <span>关联业务 <em v-if="requiresContract">*</em></span>
+          <span>凭证 <em>*</em></span>
+          <span>操作</span>
+        </div>
+        <div v-else class="empty-expenses" data-field="expenses">
+          <p>还没有费用明细</p>
+          <Button size="small" :disabled="saving" @click="addLine">
+            添加第一项费用
+          </Button>
+        </div>
+        <article
+          v-for="(line, index) in form.expenses"
+          :key="line.localKey"
+          class="expense-line"
+          :class="{
+            'line-error': errorField.startsWith(`line-${line.localKey}-`),
+          }"
+          :aria-label="`第 ${index + 1} 项费用`"
+        >
+          <div class="expense-grid expense-row">
+            <span class="line-index">{{ index + 1 }}</span>
             <Form.Item
-              label="报销主题"
+              class="line-date"
+              label="费用日期"
               required
-              data-field="name"
-              v-bind="validation('name')"
-              :validate-status="errorField === 'name' ? 'error' : undefined"
-              class="span-two"
+              :data-field="`line-${line.localKey}-date`"
+              v-bind="validation(`line-${line.localKey}-date`)"
             >
               <Input
-                v-model:value="form.name"
+                v-model:value="line.expenseDate"
+                type="date"
+                :max="localDate()"
                 :disabled="saving"
-                :maxlength="200"
-                placeholder="例如：10 月办公用品采购"
+                aria-label="费用日期"
               />
-            </Form.Item>
-            <Form.Item label="申请人 / 申请日期">
-              <div class="readonly-value">
-                {{ applicant
-                }}<span v-if="applicantDept">{{ applicantDept }}</span><span>{{ applicationDate }}</span>
-              </div>
             </Form.Item>
             <Form.Item
-              label="报销币种"
+              class="line-category"
+              label="费用类别"
               required
-              data-field="currency"
-              v-bind="validation('currency')"
+              :data-field="`line-${line.localKey}-category`"
+              v-bind="validation(`line-${line.localKey}-category`)"
             >
               <Select
-                v-model:value="form.currency"
+                :value="line.category || undefined"
                 :disabled="saving"
-                :options="currencyOptions"
-                show-search
-                option-filter-prop="label"
+                :options="categoryOptions"
+                placeholder="请选择"
+                aria-label="费用类别"
+                @update:value="line.category = String($event ?? '')"
               />
             </Form.Item>
-          </div>
-        </section>
-        <section
-          class="editor-section"
-          data-section="expenses"
-          data-field="expenses"
-        >
-          <div class="section-title">
-            <span>02</span>
-            <h3>费用明细</h3>
-            <Button :disabled="saving" class="add-expense" @click="addLine">
-              ＋ 添加费用
-            </Button>
-          </div>
-          <p class="section-hint">
-            每项费用对应一份凭证，可在此直接上传。与订单有关的费用，可就近关联采购单或合同产品。
-          </p>
-          <div v-if="!form.expenses.length" class="empty-expenses">
-            尚未添加费用，点击上方“添加费用”开始填写。
-          </div>
-          <article
-            v-for="(line, index) in form.expenses"
-            :key="line.localKey"
-            class="expense-line"
-            :class="{
-              'line-error': errorField.startsWith(`line-${line.localKey}-`),
-            }"
-          >
-            <div class="expense-heading">
-              <strong>费用 {{ String(index + 1).padStart(2, '0') }}</strong>
-              <div>
-                <Button
-                  type="text"
-                  size="small"
-                  :disabled="saving"
-                  @click="duplicate(index)"
-                >
-                  复制
-</Button><Button
-                  type="text"
-                  size="small"
-                  danger
-                  :disabled="saving"
-                  @click="form.expenses.splice(index, 1)"
-                >
-                  删除
-                </Button>
-              </div>
-            </div>
-            <div class="expense-primary">
-              <Form.Item
-                label="费用日期"
-                required
-                :data-field="`line-${line.localKey}-date`"
-                v-bind="validation(`line-${line.localKey}-date`)"
-              >
-                <Input
-                  v-model:value="line.expenseDate"
-                  type="date"
-                  :max="localDate()"
-                  :disabled="saving"
-                />
-              </Form.Item>
-              <Form.Item
-                label="费用类别"
-                required
-                :data-field="`line-${line.localKey}-category`"
-                v-bind="validation(`line-${line.localKey}-category`)"
-              >
-                <Select
-                  v-model:value="line.category"
-                  :disabled="saving"
-                  :options="
-                    expenseCategories.filter(
-                      (entry) => entry.value !== 'PURCHASE',
-                    )
-                  "
-                />
-              </Form.Item>
-              <Form.Item
-                :label="`金额（${form.currency}）`"
-                required
-                :data-field="`line-${line.localKey}-amount`"
-                v-bind="validation(`line-${line.localKey}-amount`)"
-              >
-                <InputNumber
-                  v-model:value="line.amount"
-                  :disabled="saving"
-                  string-mode
-                  :min="0"
-                  placeholder="0.00"
-                  style="width: 100%"
-                />
-              </Form.Item>
-            </div>
-            <Form.Item label="用途说明">
+            <Form.Item
+              class="line-amount"
+              label="金额"
+              required
+              :data-field="`line-${line.localKey}-amount`"
+              v-bind="validation(`line-${line.localKey}-amount`)"
+            >
+              <InputNumber
+                v-model:value="line.amount"
+                :disabled="saving"
+                string-mode
+                :min="0"
+                placeholder="0.00"
+                aria-label="金额"
+                class="line-amount-input"
+              />
+            </Form.Item>
+            <Form.Item
+              class="line-remark"
+              label="用途说明"
+              :required="line.category === 'OTHER'"
+              :data-field="`line-${line.localKey}-remark`"
+              v-bind="validation(`line-${line.localKey}-remark`)"
+            >
               <Input
                 v-model:value="line.remark"
                 :disabled="saving"
                 :maxlength="1000"
-                placeholder="说明这笔费用用于什么事项"
+                placeholder="填写用途"
+                aria-label="用途说明"
               />
             </Form.Item>
+            <Button
+              type="link"
+              size="small"
+              class="line-source detail-toggle"
+              :aria-expanded="showsDetail(line, 'source')"
+              :aria-controls="
+                showsDetail(line, 'source')
+                  ? detailId(line, 'source')
+                  : undefined
+              "
+              :disabled="saving"
+              :title="line.contractId ? sourceLabel(line) : undefined"
+              @click="toggleDetail(line, 'source')"
+            >
+              {{ line.contractId ? sourceLabel(line) : '关联单据' }}
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              class="line-voucher detail-toggle"
+              :aria-expanded="showsDetail(line, 'voucher')"
+              :aria-controls="
+                showsDetail(line, 'voucher')
+                  ? detailId(line, 'voucher')
+                  : undefined
+              "
+              :disabled="saving"
+              @click="toggleDetail(line, 'voucher')"
+            >
+              {{
+                voucherCount(line) ? `${voucherCount(line)} 份凭证` : '添加凭证'
+              }}
+            </Button>
+            <div class="line-actions">
+              <Button
+                type="text"
+                size="small"
+                :disabled="saving"
+                @click="duplicate(index)"
+              >
+                复制
+              </Button>
+              <Button
+                type="text"
+                size="small"
+                danger
+                :disabled="saving"
+                @click="removeLine(index)"
+              >
+                删除
+              </Button>
+            </div>
+          </div>
+          <div
+            v-if="showsDetail(line, 'source')"
+            :id="detailId(line, 'source')"
+            class="line-detail source-detail"
+          >
             <Form.Item
               :label="requiresContract ? '关联合同' : '关联业务'"
               :required="requiresContract"
@@ -532,7 +642,7 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
                 <span class="source-label">
                   {{
                     line.contractId
-                      ? sourceLabels[sourceKey(line)] || '正在读取关联单据…'
+                      ? sourceLabel(line)
                       : requiresContract
                         ? '请选择合同或采购单'
                         : '不关联业务单据'
@@ -582,227 +692,203 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
                 placeholder="选择这笔费用对应的产品"
               />
             </Form.Item>
-            <div
-              class="expense-voucher"
-              :data-field="`line-${line.localKey}-file`"
-            >
-              <div
-                class="voucher-heading"
-                :tabindex="saving ? undefined : 0"
-                @paste="pasteFiles($event, line)"
-              >
-                <div>
-                  <strong>报销凭证 <span class="required-mark">*</span></strong>
-                  <p>
-                    可多选，单份不超过 {{ ATTACHMENT_LIMIT_TEXT }}。{{
-                      ATTACHMENT_FORMAT_TEXT
-                    }}。{{ FILE_PASTE_HINT }}。
-                  </p>
-                </div>
-                <label class="upload-control" :class="{ disabled: saving }">
-                  <span>{{
-                    line.evidenceRefs.length || line.pendingFiles.length
-                      ? '继续添加凭证'
-                      : '上传凭证'
-                  }}</span>
-                  <input
-                    type="file"
-                    multiple
-                    :accept="ATTACHMENT_ACCEPT"
-                    :disabled="saving"
-                    :aria-label="`上传第 ${index + 1} 项费用凭证`"
-                    @change="chooseFiles($event, line)"
-                  />
-                </label>
-              </div>
-              <ul
-                v-if="line.evidenceRefs.length || line.pendingFiles.length"
-                class="voucher-list"
-              >
-                <li
-                  v-for="(fileId, fileIndex) in line.evidenceRefs"
-                  :key="fileId"
-                  class="voucher-row"
-                >
-                  <span class="voucher-name">{{
-                    filesById.get(fileId)?.name || '已有凭证（保留原引用）'
-                  }}</span>
-                  <div class="voucher-actions">
-                    <template v-if="record && filesById.has(fileId)">
-                      <FilePreviewButton
-                        type="default"
-                        size="small"
-                        :disabled="saving"
-                        :name="filesById.get(fileId)!.name"
-                        :load="
-                          () =>
-                            downloadProcurementFinanceFile(record!.id, fileId)
-                        "
-                      />
-                      <Button
-                        size="small"
-                        :disabled="saving"
-                        @click="download(fileId)"
-                      >
-                        下载
-                      </Button>
-                    </template>
-                    <Button
-                      type="text"
-                      size="small"
-                      :disabled="saving"
-                      :aria-label="`移除凭证 ${filesById.get(fileId)?.name || fileId}`"
-                      @click="line.evidenceRefs.splice(fileIndex, 1)"
-                    >
-                      移除
-                    </Button>
-                  </div>
-                </li>
-                <li
-                  v-for="(file, fileIndex) in line.pendingFiles"
-                  :key="pendingFileKey(file)"
-                  class="voucher-row"
-                >
-                  <span class="voucher-name">
-                    {{ file.name }} · {{ attachmentSize(file.size) }}
-                  </span>
-                  <div class="voucher-actions">
-                    <Tag color="processing">待保存上传</Tag>
-                    <FilePreviewButton
-                      type="default"
-                      size="small"
-                      :disabled="saving"
-                      :name="file.name"
-                      :file="file"
-                    />
-                    <Button
-                      type="text"
-                      size="small"
-                      :disabled="saving"
-                      :aria-label="`移除凭证 ${file.name}`"
-                      @click="line.pendingFiles.splice(fileIndex, 1)"
-                    >
-                      移除
-                    </Button>
-                  </div>
-                </li>
-              </ul>
-              <Select
-                v-if="existingFileOptions(line).length"
-                mode="multiple"
-                :value="[]"
-                :disabled="saving"
-                :options="existingFileOptions(line)"
-                show-search
-                option-filter-prop="label"
-                placeholder="添加本单已有附件"
-                class="existing-voucher"
-                @select="addExistingFile(line, $event)"
-              />
-              <p
-                v-if="errorField === `line-${line.localKey}-file`"
-                role="alert"
-                class="voucher-error"
-              >
-                {{ pageError }}
-              </p>
-            </div>
-          </article>
-          <div class="expense-footer">
-            <Button :disabled="saving" @click="addLine">＋ 添加一项费用</Button><span>共 {{ form.expenses.length }} 项
-              <strong>{{ form.currency }} {{ total }}</strong></span>
           </div>
-          <Form.Item label="补充说明" class="remark-field">
-            <Textarea
-              v-model:value="form.remark"
+          <div
+            v-if="showsDetail(line, 'voucher')"
+            :id="detailId(line, 'voucher')"
+            class="line-detail expense-voucher"
+            :data-field="`line-${line.localKey}-file`"
+          >
+            <div
+              class="voucher-heading"
+              :tabindex="saving ? undefined : 0"
+              @paste="pasteFiles($event, line)"
+            >
+              <div>
+                <strong>报销凭证 <span class="required-mark">*</span></strong>
+                <p>
+                  可多选，单份不超过 {{ ATTACHMENT_LIMIT_TEXT }}。{{
+                    ATTACHMENT_FORMAT_TEXT
+                  }}。{{ FILE_PASTE_HINT }}。
+                </p>
+              </div>
+              <label class="upload-control" :class="{ disabled: saving }">
+                <span>{{
+                  voucherCount(line) ? '继续添加凭证' : '上传凭证'
+                }}</span>
+                <input
+                  type="file"
+                  multiple
+                  :accept="ATTACHMENT_ACCEPT"
+                  :disabled="saving"
+                  :aria-label="`上传第 ${index + 1} 项费用凭证`"
+                  @change="chooseFiles($event, line)"
+                />
+              </label>
+            </div>
+            <ul v-if="voucherCount(line)" class="voucher-list">
+              <li
+                v-for="(fileId, fileIndex) in line.evidenceRefs"
+                :key="fileId"
+                class="voucher-row"
+              >
+                <span class="voucher-name">
+                  <FilePreviewButton
+                    v-if="record && filesById.has(fileId)"
+                    show-name
+                    size="small"
+                    :disabled="saving"
+                    :name="filesById.get(fileId)!.name"
+                    :load="
+                      () => downloadProcurementFinanceFile(record!.id, fileId)
+                    "
+                  />
+                  <template v-else>{{
+                    filesById.get(fileId)?.name || '已有凭证（保留原引用）'
+                  }}</template>
+                </span>
+                <div class="voucher-actions">
+                  <template v-if="record && filesById.has(fileId)">
+                    <Button
+                      size="small"
+                      :disabled="saving"
+                      @click="download(fileId)"
+                    >
+                      下载
+                    </Button>
+                  </template>
+                  <Button
+                    type="text"
+                    size="small"
+                    :disabled="saving"
+                    :aria-label="`移除凭证 ${filesById.get(fileId)?.name || fileId}`"
+                    @click="line.evidenceRefs.splice(fileIndex, 1)"
+                  >
+                    移除
+                  </Button>
+                </div>
+              </li>
+              <li
+                v-for="(file, fileIndex) in line.pendingFiles"
+                :key="pendingFileKey(file)"
+                class="voucher-row"
+              >
+                <span class="voucher-name">
+                  <FilePreviewButton
+                    show-name
+                    size="small"
+                    :disabled="saving"
+                    :name="file.name"
+                    :file="file"
+                  />
+                  <span class="muted"> · {{ attachmentSize(file.size) }}</span>
+                </span>
+                <div class="voucher-actions">
+                  <Tag color="processing">待保存上传</Tag>
+                  <Button
+                    type="text"
+                    size="small"
+                    :disabled="saving"
+                    :aria-label="`移除凭证 ${file.name}`"
+                    @click="line.pendingFiles.splice(fileIndex, 1)"
+                  >
+                    移除
+                  </Button>
+                </div>
+              </li>
+            </ul>
+            <Select
+              v-if="existingFileOptions(line).length"
+              mode="multiple"
+              :value="[]"
               :disabled="saving"
-              :maxlength="2000"
-              :rows="3"
-              placeholder="需要说明的其他事项（选填）"
+              :options="existingFileOptions(line)"
+              show-search
+              option-filter-prop="label"
+              placeholder="添加本单已有附件"
+              class="existing-voucher"
+              @select="addExistingFile(line, $event)"
+            />
+            <p
+              v-if="errorField === `line-${line.localKey}-file`"
+              role="alert"
+              class="voucher-error"
+            >
+              {{ pageError }}
+            </p>
+          </div>
+        </article>
+      </section>
+
+      <section
+        v-show="section === 'payment'"
+        class="payment-panel"
+        aria-label="收款与说明"
+      >
+        <div class="field-grid">
+          <Form.Item
+            label="垫付人"
+            required
+            data-field="advanceUserName"
+            v-bind="validation('advanceUserName')"
+          >
+            <Input
+              v-model:value="form.advanceUserName"
+              :disabled="saving"
+              placeholder="实际垫付本次费用的人"
             />
           </Form.Item>
-        </section>
-        <section class="editor-section" data-section="payment">
-          <div class="section-title">
-            <span>03</span>
-            <h3>收款信息</h3>
-          </div>
-          <div class="field-grid">
-            <Form.Item
-              label="垫付人"
-              required
-              data-field="advanceUserName"
-              v-bind="validation('advanceUserName')"
-            >
-              <Input
-                v-model:value="form.advanceUserName"
-                :disabled="saving"
-                placeholder="实际垫付本次费用的人"
-              />
-            </Form.Item>
-            <Form.Item
-              label="收款人 / 收款单位"
-              required
-              data-field="payeeName"
-              v-bind="validation('payeeName')"
-            >
-              <Input
-                v-model:value="form.payeeName"
-                :disabled="saving"
-                placeholder="填写收款账户户名"
-              />
-            </Form.Item>
-            <Form.Item
-              label="收款账户"
-              required
-              data-field="payeeAccount"
-              v-bind="validation('payeeAccount')"
-            >
-              <Input
-                v-model:value="form.payeeAccount"
-                :disabled="saving"
-                autocomplete="off"
-                placeholder="银行名称及账号，或其他准确收款信息"
-              />
-            </Form.Item>
-          </div>
-        </section>
-      </Form>
-      <aside class="editor-summary">
-        <span class="summary-caption">本次报销</span>
-        <div class="summary-amount">
-          <small>{{ form.currency }}</small>{{ total }}
+          <Form.Item
+            label="收款人 / 收款单位"
+            required
+            data-field="payeeName"
+            v-bind="validation('payeeName')"
+          >
+            <Input
+              v-model:value="form.payeeName"
+              :disabled="saving"
+              placeholder="填写收款账户户名"
+            />
+          </Form.Item>
+          <Form.Item
+            label="收款账户"
+            required
+            data-field="payeeAccount"
+            v-bind="validation('payeeAccount')"
+          >
+            <Input
+              v-model:value="form.payeeAccount"
+              :disabled="saving"
+              autocomplete="off"
+              placeholder="银行名称及账号，或其他准确收款信息"
+            />
+          </Form.Item>
         </div>
-        <p>{{ form.expenses.length }} 项费用 · {{ attachmentCount }} 份凭证</p>
-        <dl>
-          <div>
-            <dt>收款人</dt>
-            <dd>{{ form.payeeName || '尚未填写' }}</dd>
-          </div>
-        </dl>
-        <ol class="summary-steps">
-          <li class="active">
-            <strong>填写提交</strong><span>可先保存草稿，稍后补齐</span>
-          </li>
-          <li>
-            <strong>部门负责人审批</strong><span>本部门没设负责人时跳过</span>
-          </li>
-          <li><strong>财务审核</strong><span>确认付款公司和费用归属</span></li>
-          <li><strong>财务付款</strong><span>付款后钉钉通知你</span></li>
-        </ol>
-        <p class="summary-note">
-          费用可以关联合同或采购单，也可以不关联，例如行政采购办公用品。
-        </p>
-      </aside>
-    </div>
+        <Form.Item label="补充说明" class="remark-field">
+          <Textarea
+            v-model:value="form.remark"
+            :disabled="saving"
+            :maxlength="2000"
+            :rows="3"
+            placeholder="需要说明的其他事项（选填）"
+          />
+        </Form.Item>
+      </section>
+    </Form>
     <footer class="editor-bottom">
-      <span>合计 <strong>{{ form.currency }} {{ total }}</strong></span>
+      <div class="editor-summary">
+        <span class="summary-caption">报销合计</span>
+        <strong>{{ form.currency }} {{ total }}</strong>
+        <span class="summary-count">{{ form.expenses.length }} 项费用 ·
+          {{ attachmentCount }} 份凭证</span>
+      </div>
       <div class="editor-actions">
         <Button :disabled="saving" :loading="saving" @click="save()">
           保存草稿
-</Button><Button
+        </Button>
+        <Button
           type="primary"
-          :disabled="saving"
+          :disabled="saving || !reimbursementGroup"
           :loading="saving"
           @click="save(true)"
         >
@@ -822,226 +908,293 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
 <style scoped>
 .reimbursement-editor {
   --expense-muted: hsl(var(--muted-foreground));
-  --expense-line: hsl(var(--border));
-  --expense-soft: hsl(var(--muted) / 45%);
+  --expense-border: hsl(var(--border));
+  --expense-soft: hsl(var(--muted) / 50%);
+  --expense-accent: hsl(var(--primary));
 
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  container-type: inline-size;
   color: hsl(var(--foreground));
 }
 
-.editor-bar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
+.editor-form {
   display: flex;
-  gap: 16px;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.editor-basic {
+  padding-bottom: 12px;
+}
+
+.editor-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   align-items: center;
-  justify-content: space-between;
-  padding: 18px 0;
-  background: hsl(var(--background));
-  border-bottom: 1px solid var(--expense-line);
-}
-
-.editor-kicker {
-  font-size: 11px;
-  font-weight: 600;
-  color: #1677ff;
-  letter-spacing: 1px;
-}
-
-.editor-bar h2 {
-  margin: 3px 0;
-  font-size: 23px;
-  font-weight: 650;
-}
-
-.editor-bar p,
-.section-hint,
-.expense-voucher p {
-  margin: 4px 0 0;
+  margin-bottom: 10px;
   font-size: 12px;
   color: var(--expense-muted);
 }
 
+.group-label {
+  padding: 2px 8px;
+  font-weight: 600;
+  color: var(--expense-accent);
+  background: hsl(var(--primary) / 8%);
+  border-radius: 4px;
+}
+
+.basic-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9rem;
+  gap: 12px;
+}
+
+.basic-fields :deep(.ant-form-item),
+.expense-row :deep(.ant-form-item) {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.basic-fields :deep(.ant-form-item-label),
+.payment-panel :deep(.ant-form-item-label),
+.source-detail :deep(.ant-form-item-label) {
+  padding-bottom: 4px;
+}
+
+.editor-alert {
+  padding-block: 4px;
+  margin-bottom: 8px;
+}
+
+.editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--expense-border);
+}
+
+.section-nav {
+  display: flex;
+  gap: 16px;
+}
+
+.section-nav button {
+  padding: 8px 2px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--expense-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.section-nav button[aria-pressed='true'] {
+  color: var(--expense-accent);
+  border-bottom-color: var(--expense-accent);
+}
+
+.section-nav span {
+  margin-left: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.expense-list,
+.payment-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.expense-list {
+  flex: 0 1 auto;
+  margin-top: 12px;
+  scroll-padding-top: 40px;
+  border: 1px solid var(--expense-border);
+  border-radius: 8px;
+}
+
+.expense-grid {
+  display: grid;
+  grid-template-columns:
+    2.1rem minmax(8.5rem, 0.9fr) minmax(7.5rem, 1fr) minmax(6.2rem, 0.75fr)
+    minmax(8.5rem, 1.6fr) minmax(5.4rem, 0.7fr) 5rem 5.25rem;
+  gap: 8px;
+  align-items: start;
+  padding-inline: 12px;
+}
+
+.expense-columns {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  align-items: center;
+  min-height: 38px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--expense-muted);
+  background: hsl(var(--muted));
+  border-bottom: 1px solid var(--expense-border);
+}
+
+.expense-columns em,
+.required-mark {
+  font-style: normal;
+  color: #ff4d4f;
+}
+
+.expense-line {
+  border-bottom: 1px solid var(--expense-border);
+}
+
+.expense-line:last-child {
+  border-bottom: 0;
+}
+
+.expense-line:nth-child(odd) {
+  background: hsl(var(--muted) / 20%);
+}
+
+.expense-line:focus-within {
+  background: hsl(var(--primary) / 4%);
+}
+
+.expense-line.line-error {
+  box-shadow: inset 2px 0 #ff4d4f;
+}
+
+.expense-row {
+  padding-block: 7px;
+}
+
+.line-index {
+  align-self: start;
+  padding-block: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--expense-muted);
+}
+
+.expense-row :deep(.ant-form-item-label) {
+  display: none;
+}
+
+.line-amount-input,
+.existing-voucher {
+  width: 100%;
+}
+
+.line-actions,
 .editor-actions,
 .source-actions,
 .voucher-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
 }
 
-.editor-alert {
-  margin-top: 12px;
+.line-actions,
+.detail-toggle {
+  margin-top: 4px;
 }
 
-.section-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 12px 0;
+.line-actions {
+  flex-wrap: nowrap;
+  gap: 0;
 }
 
-.section-nav span {
-  margin-left: 5px;
-  color: var(--expense-muted);
+.detail-toggle {
+  justify-self: start;
+  max-width: 100%;
+  padding-inline: 4px;
+  text-align: left;
 }
 
-.editor-layout {
+.detail-toggle[aria-expanded='true'] {
+  background: hsl(var(--primary) / 10%);
+}
+
+.detail-toggle :deep(span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.line-detail {
+  padding: 10px 12px;
+  margin: 0 12px 10px;
+  background: var(--expense-soft);
+  border-radius: 6px;
+}
+
+.source-detail {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 248px;
-  gap: 20px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 12px;
 }
 
-.editor-main {
-  min-width: 0;
-}
-
-.editor-section {
-  padding: 22px;
-  margin-bottom: 16px;
-  scroll-margin-top: 110px;
-  border: 1px solid var(--expense-line);
-  border-radius: 12px;
-}
-
-.section-title {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.section-title > span {
-  font-size: 11px;
-  font-weight: 700;
-  color: #1677ff;
-}
-
-.section-title h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 650;
-}
-
-.section-title small {
-  color: var(--expense-muted);
-}
-
-.section-title .add-expense {
-  margin-left: auto;
-}
-
-.field-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 20px;
-}
-
-.span-two {
-  grid-column: 1 / -1;
-}
-
-.readonly-value {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  min-height: 32px;
-  font-size: 13px;
-}
-
-.readonly-value span {
-  color: var(--expense-muted);
-}
-
-.section-hint {
-  margin: -8px 0 18px;
-  line-height: 1.7;
-}
-
-.expense-line {
-  padding: 16px;
-  margin-top: 12px;
-  border: 1px solid var(--expense-line);
-  border-radius: 10px;
-}
-
-.expense-line.line-error {
-  border-color: #ff4d4f;
-}
-
-.expense-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14px;
-}
-
-.expense-heading strong {
-  font-size: 12px;
-  color: var(--expense-muted);
-}
-
-.expense-primary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.expense-line :deep(.ant-form-item) {
-  margin-bottom: 14px;
+.source-detail :deep(.ant-form-item) {
+  margin-bottom: 0;
 }
 
 .expense-source {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px 12px;
   align-items: center;
-  padding: 10px 0;
-  border-top: 1px dashed var(--expense-line);
+  min-height: 32px;
 }
 
 .source-label {
-  flex: 1;
-  min-width: 180px;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.source-product {
-  margin-top: 8px;
-}
-
-.expense-voucher {
+.expense-voucher,
+.voucher-list {
   display: grid;
-  gap: 12px;
-  padding: 14px;
-  margin-top: 8px;
-  background: var(--expense-soft);
-  border-radius: 8px;
+  gap: 8px;
 }
 
 .voucher-heading,
 .voucher-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 6px 12px;
   align-items: center;
 }
 
 .voucher-heading > div,
 .voucher-name {
   flex: 1;
-  min-width: 160px;
+  min-width: 150px;
   overflow-wrap: anywhere;
 }
 
+.expense-voucher p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--expense-muted);
+}
+
+.expense-voucher .voucher-error {
+  color: #ff4d4f;
+}
+
 .voucher-list {
-  display: grid;
-  gap: 8px;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -1050,26 +1203,7 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
 .voucher-row {
   padding-top: 8px;
   font-size: 12px;
-  border-top: 1px solid var(--expense-line);
-}
-
-.expense-voucher strong {
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.expense-voucher .voucher-error {
-  width: 100%;
-  margin: 0;
-  color: #ff4d4f;
-}
-
-.required-mark {
-  color: #ff4d4f;
-}
-
-.existing-voucher {
-  width: 100%;
+  border-top: 1px solid var(--expense-border);
 }
 
 .upload-control {
@@ -1080,15 +1214,15 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
   min-height: 28px;
   padding: 2px 10px;
   overflow: hidden;
-  color: #1677ff;
+  color: var(--expense-accent);
   cursor: pointer;
   background: hsl(var(--background));
-  border: 1px solid #91caff;
+  border: 1px solid hsl(var(--primary) / 45%);
   border-radius: 6px;
 }
 
 .upload-control:focus-within {
-  outline: 2px solid #1677ff;
+  outline: 2px solid var(--expense-accent);
   outline-offset: 2px;
 }
 
@@ -1101,212 +1235,152 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
   position: absolute;
   inset: 0;
   width: 100%;
-  cursor: pointer;
+  cursor: inherit;
   opacity: 0;
 }
 
-.expense-footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 16px;
-}
-
-.expense-footer > span {
-  font-size: 12px;
-  color: var(--expense-muted);
-}
-
-.expense-footer strong {
-  margin-left: 12px;
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
-  color: hsl(var(--foreground));
-}
-
-.remark-field {
-  margin: 22px 0 0;
-}
-
 .empty-expenses {
-  padding: 28px 12px;
+  padding: 36px 12px;
   color: var(--expense-muted);
   text-align: center;
-  background: var(--expense-soft);
-  border-radius: 8px;
 }
 
-.editor-summary {
-  position: sticky;
-  top: 95px;
-  padding: 22px 18px;
-  background: var(--expense-soft);
-  border: 1px solid var(--expense-line);
-  border-radius: 12px;
+.empty-expenses p {
+  margin-bottom: 10px;
 }
 
-.summary-caption {
-  font-size: 12px;
-  font-weight: 500;
+.payment-panel {
+  width: 100%;
+  max-width: 48rem;
+  padding: 16px 2px 0;
 }
 
-.summary-amount {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: baseline;
-  margin: 12px 0 4px;
-  font-size: 28px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.summary-amount small {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--expense-muted);
-}
-
-.editor-summary > p {
-  font-size: 12px;
-  color: var(--expense-muted);
-}
-
-.editor-summary dl {
-  padding: 16px 0 8px;
-  margin: 20px 0 0;
-  border-top: 1px solid var(--expense-line);
-}
-
-.editor-summary dl div {
-  margin-bottom: 14px;
-}
-
-.editor-summary dt {
-  margin-bottom: 4px;
-  font-size: 11px;
-  color: var(--expense-muted);
-}
-
-.editor-summary dd {
-  margin: 0;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.summary-steps {
-  padding: 16px 0 0;
-  margin: 0;
-  list-style: none;
-  border-top: 1px solid var(--expense-line);
-}
-
-.summary-steps li {
-  position: relative;
+.field-grid {
   display: grid;
-  gap: 4px;
-  padding: 0 0 22px 20px;
-  font-size: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
 }
 
-.summary-steps li::before {
-  position: absolute;
-  top: 4px;
-  left: 0;
-  width: 7px;
-  height: 7px;
-  content: '';
-  background: var(--expense-line);
-  border-radius: 50%;
-}
-
-.summary-steps .active::before {
-  background: #1677ff;
-}
-
-.summary-steps strong {
-  font-weight: 500;
-}
-
-.summary-steps span {
-  font-size: 11px;
-  color: var(--expense-muted);
-}
-
-.summary-note {
-  margin-bottom: 0;
-  line-height: 1.8;
+.field-grid :deep([data-field='payeeAccount']) {
+  grid-column: 1 / -1;
 }
 
 .editor-bottom {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px 16px;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 0 4px;
+  padding: 12px 0 0;
 }
 
-.editor-bottom strong {
-  margin-left: 10px;
+.editor-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--expense-muted);
+}
+
+.editor-summary strong {
+  font-size: 18px;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
+  color: hsl(var(--foreground));
+  overflow-wrap: anywhere;
 }
 
-@media (max-width: 1050px) {
-  .editor-layout {
-    grid-template-columns: minmax(0, 1fr);
+@container (max-width: 900px) {
+  .expense-list {
+    scroll-padding-top: 0;
   }
 
-  .editor-summary {
-    position: static;
+  .expense-columns {
+    display: none;
   }
 
-  .editor-summary dl {
-    display: grid;
+  .expense-row {
+    grid-template-areas:
+      'index date category amount remark'
+      '. source voucher actions actions';
+    grid-template-columns: 1.5rem repeat(4, minmax(0, 1fr));
+    row-gap: 4px;
+  }
+
+  .expense-row :deep(.ant-form-item-label) {
+    display: block;
+    padding-bottom: 2px;
+  }
+
+  .expense-row :deep(.ant-form-item-label label) {
+    font-size: 12px;
+  }
+
+  .line-index {
+    grid-area: index;
+  }
+
+  .line-date {
+    grid-area: date;
+  }
+
+  .line-category {
+    grid-area: category;
+  }
+
+  .line-amount {
+    grid-area: amount;
+  }
+
+  .line-remark {
+    grid-area: remark;
+  }
+
+  .line-source {
+    grid-area: source;
+  }
+
+  .line-voucher {
+    grid-area: voucher;
+  }
+
+  .line-actions {
+    grid-area: actions;
+    justify-self: end;
+  }
+}
+
+@container (max-width: 620px) {
+  .expense-row {
+    grid-template-areas:
+      'index actions'
+      'date category'
+      'amount remark'
+      'source voucher';
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 18px;
   }
 
-  .summary-steps {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 16px;
-  }
-}
-
-@media (max-width: 600px) {
-  .editor-bar {
-    top: 0;
-    flex-wrap: wrap;
-    padding: 12px 0;
+  .line-index {
+    padding-block: 2px;
   }
 
-  .editor-section {
-    padding: 16px 12px;
+  .line-index::before {
+    content: '#';
   }
 
-  .field-grid,
-  .expense-primary {
+  .source-detail,
+  .field-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .section-title small {
-    width: 100%;
-  }
-
-  .expense-line {
-    padding: 12px;
+  .basic-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 28%);
+    gap: 8px;
   }
 
   .editor-actions {
     margin-left: auto;
-  }
-
-  .source-actions {
-    width: 100%;
   }
 }
 </style>

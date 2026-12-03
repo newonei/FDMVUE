@@ -237,15 +237,8 @@ function upload(file: File) {
           format(file)
         }}</span>
         <div class="file-info">
-          <span class="file-name" :title="file.name">{{ file.name }}</span>
-          <span class="file-meta">
-            {{ file.kind === 'SIGNED' ? '供应商盖章件' : '系统导出' }} ·
-            {{ attachmentSize(file.size) }} ·
-            {{ attachmentTime(file.createdAt) }}
-          </span>
-        </div>
-        <Space :size="0" class="file-actions">
           <FilePreviewButton
+            show-name
             :name="file.name"
             size="small"
             :disabled="saving"
@@ -253,6 +246,13 @@ function upload(file: File) {
               () => downloadProcurementFile(view.contractId, view.id, file.id)
             "
           />
+          <span class="file-meta">
+            {{ file.kind === 'SIGNED' ? '供应商盖章件' : '系统导出' }} ·
+            {{ attachmentSize(file.size) }} ·
+            {{ attachmentTime(file.createdAt) }}
+          </span>
+        </div>
+        <Space :size="0" class="file-actions">
           <Button
             type="link"
             size="small"
@@ -284,14 +284,8 @@ function upload(file: File) {
       <div v-for="file in groups.unlinked" :key="file.id" class="file-row">
         <span class="file-format signed">{{ format(file) }}</span>
         <div class="file-info">
-          <span class="file-name">{{ file.name }}</span>
-          <span class="file-meta">
-            {{ attachmentSize(file.size) }} ·
-            {{ attachmentTime(file.createdAt) }}
-          </span>
-        </div>
-        <Space :size="0" class="file-actions">
           <FilePreviewButton
+            show-name
             :name="file.name"
             size="small"
             :disabled="saving"
@@ -299,6 +293,12 @@ function upload(file: File) {
               () => downloadProcurementFile(view.contractId, view.id, file.id)
             "
           />
+          <span class="file-meta">
+            {{ attachmentSize(file.size) }} ·
+            {{ attachmentTime(file.createdAt) }}
+          </span>
+        </div>
+        <Space :size="0" class="file-actions">
           <Button
             type="link"
             size="small"
@@ -442,11 +442,6 @@ function upload(file: File) {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-}
-
-.file-name {
-  font-size: 13px;
-  overflow-wrap: anywhere;
 }
 
 .file-actions {

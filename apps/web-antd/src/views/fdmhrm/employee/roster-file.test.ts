@@ -73,6 +73,30 @@ it('rejects formulas, numeric identifiers without an explicit format and oversiz
     sample({ ...fields, '!ref': 'A1:E52', A52: { t: 's', v: '第51人' } }),
   ).rejects.toThrow(/50/);
 });
+it('存量模板标明在岗确认日，两种模式不能误用另一种文件', async () => {
+  const mode = 'EXISTING_STAFF';
+  const wb = await rosterWorkbook([], mode);
+  const sheet = wb.Sheets['主岗名单']!;
+  expect(sheet.D1?.v).toBe('在岗确认日');
+  Object.assign(sheet, fields);
+  const workbook = file(
+    '存量.xlsx',
+    x.write(wb, { bookType: 'xlsx', type: 'array' }),
+  );
+  const rows = await rosterFile(workbook, mode);
+  const row = rows[0]!;
+  expect(row.effectiveDate).toBe('2026-01-01');
+  await expect(rosterFile(workbook)).rejects.toThrow(/建档类型/);
+  const old = new TextEncoder().encode(
+    `${rosterColumns.join('\t')}\n0001\t甲\tOPS\t2026-01-01`,
+  );
+  await expect(rosterFile(file('入职.tsv', old), mode)).rejects.toThrow(
+    /建档类型/,
+  );
+  const header = '工号\t姓名\t主岗编码\t在岗确认日\t账号ID';
+  expect(appendRoster(header, [row], mode)).toContain('00051\t李红');
+  expect(() => appendRoster(header, [row])).toThrow(/建档类型/);
+});
 it('reads the exact TSV header and appends without replacing existing data', async () => {
   const bytes = new TextEncoder().encode(
     `\uFEFF${rosterColumns.join('\t')}\r\n0009\t甲\tHR\t2024-02-29\t`,

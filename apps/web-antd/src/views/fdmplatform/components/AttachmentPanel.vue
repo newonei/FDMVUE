@@ -299,6 +299,12 @@ async function fetchFile(
   action: 'download' | 'preview',
 ) {
   if (transfers.has(item.id)) return;
+  if (action === 'preview' && !previewMimeType(item.name)) {
+    preview.value?.show(undefined, item.name, () =>
+      fetchFile(item, 'download'),
+    );
+    return;
+  }
   const transfer = reactive({
     action,
     controller: new AbortController(),
@@ -537,9 +543,14 @@ function transferLabel(item: ContractAttachment) {
     >
       <li v-for="item in selectedFiles" :key="item.key">
         <div class="pending-file-info">
-          <span class="pending-file-name" :title="item.file.name">{{
-            item.file.name
-          }}</span>
+          <Button
+            class="attachment-file-name"
+            type="link"
+            :title="item.file.name"
+            @click.stop="preview?.show(item.file, item.file.name)"
+          >
+            {{ item.file.name }}
+          </Button>
           <span class="text-muted-foreground">{{
             attachmentSize(item.file.size)
           }}</span>
@@ -621,13 +632,17 @@ function transferLabel(item: ContractAttachment) {
         />
       </template>
       <template #bodyCell="{ column, record }">
-        <span
+        <Button
           v-if="column.key === 'name'"
           class="attachment-file-name"
+          type="link"
           :title="record.name"
+          :disabled="uploading"
+          :loading="transfers.has(record.id)"
+          @click.stop="fetchFile(record as ContractAttachment, 'preview')"
         >
           {{ record.name }}
-        </span>
+        </Button>
         <div v-else-if="column.key === 'info'" class="attachment-file-meta">
           <span>
             {{ categoryLabels[record.category] ?? record.category }} ·
@@ -789,7 +804,12 @@ function transferLabel(item: ContractAttachment) {
 }
 
 .attachment-file-name {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  text-align: left;
   overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .attachment-file-meta {
@@ -835,9 +855,5 @@ function transferLabel(item: ContractAttachment) {
   flex-wrap: wrap;
   gap: 4px 12px;
   min-width: 0;
-}
-
-.pending-file-name {
-  overflow-wrap: anywhere;
 }
 </style>

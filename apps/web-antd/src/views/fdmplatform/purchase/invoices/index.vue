@@ -492,19 +492,19 @@ watch(active, (value) => value && void load(), { immediate: true });
               record.paymentId || record.paymentCode ? '已关联付款' : '—'
             }}</span>
             <template v-else-if="column.key === 'file' && record.file">
-              <Button
-                type="link"
-                size="small"
-                :title="record.file.name"
-                @click="download(record as PurchaseInvoice)"
-              >
-                {{ record.file.name }}
-              </Button>
               <FilePreviewButton
+                show-name
                 :name="record.file.name"
                 size="small"
                 :load="() => downloadPurchaseInvoiceFile(record.id)"
               />
+              <Button
+                type="link"
+                size="small"
+                @click="download(record as PurchaseInvoice)"
+              >
+                下载
+              </Button>
             </template>
             <span v-else-if="column.key === 'file'" class="muted">无原件</span>
             <Tag

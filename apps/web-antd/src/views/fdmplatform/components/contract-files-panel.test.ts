@@ -77,17 +77,23 @@ vi.mock('ant-design-vue', () => {
     Space: Wrap,
     Table: defineComponent({
       props: {
+        columns: {
+          type: Array as PropType<{ title: string }[]>,
+          required: true,
+        },
         dataSource: { type: Array as PropType<ContractFile[]>, required: true },
       },
       setup:
         (props, { slots }) =>
         () =>
-          h(
-            'div',
-            props.dataSource.map((record) =>
+          h('div', [
+            ...props.columns.map(({ title }) =>
+              h('div', { role: 'columnheader' }, title),
+            ),
+            ...props.dataSource.map((record) =>
               slots.bodyCell?.({ column: { key: 'name' }, record }),
             ),
-          ),
+          ]),
     }),
     Tag: Wrap,
     Select: defineComponent({
@@ -219,7 +225,7 @@ function uploadButton(host: HTMLElement) {
   )!;
 }
 
-it('opens previews from supported attachment names and renders unsupported names as text', async () => {
+it('shows actions first and opens PDF and Excel previews by clicking the file name', async () => {
   const { host, listing } = await mount({ uploadable: false });
   const receipt: ContractFile = {
     category: 'RECEIPT',
@@ -233,23 +239,57 @@ it('opens previews from supported attachment names and renders unsupported names
     sourceTitle: '回款记录',
     superseded: false,
   };
-  listing.value!.items = [
-    receipt,
-    { ...receipt, id: 'file-2', name: '原稿.zip' },
-  ];
-  const blob = new Blob(['data'], { type: 'application/pdf' });
+  const quotation: ContractFile = {
+    ...receipt,
+    id: 'file-2',
+    name: 'quotation.xlsx',
+  };
+  listing.value!.items = [receipt, quotation];
+  const blob = new Blob(['data'], { type: 'application/octet-stream' });
   mocks.download.mockResolvedValue(blob);
   await settle();
 
-  expect(host.querySelector('span[title="原稿.zip"]')?.textContent).toBe(
-    '原稿.zip',
-  );
-  expect(button(host, '原稿.zip')).toBeUndefined();
+  expect(host.querySelector('[role="columnheader"]')?.textContent).toBe('操作');
   button(host, receipt.name)!.click();
   await settle();
+  button(host, quotation.name)!.click();
+  await settle();
 
-  expect(mocks.download).toHaveBeenCalledExactlyOnceWith('contract-1', receipt);
-  expect(mocks.showPreview).toHaveBeenCalledExactlyOnceWith(blob, receipt.name);
+  expect(mocks.download.mock.calls).toEqual([
+    ['contract-1', receipt],
+    ['contract-1', quotation],
+  ]);
+  expect(mocks.showPreview.mock.calls).toEqual([
+    [blob, receipt.name],
+    [blob, quotation.name],
+  ]);
+});
+
+it('opens the download option for an unsupported attachment without fetching it', async () => {
+  const { host, listing } = await mount({ uploadable: false });
+  const archive: ContractFile = {
+    category: 'SALES',
+    categoryLabel: '商业合同',
+    group: 'CONTRACT',
+    id: 'archive',
+    name: '原稿.zip',
+    size: 4,
+    source: 'CONTRACT',
+    sourceKind: 'CONTRACT',
+    sourceTitle: '合同',
+    superseded: false,
+  };
+  listing.value!.items = [archive];
+  await settle();
+
+  button(host, archive.name)!.click();
+  await settle();
+  expect(mocks.showPreview).toHaveBeenCalledExactlyOnceWith(
+    undefined,
+    archive.name,
+    expect.any(Function),
+  );
+  expect(mocks.download).not.toHaveBeenCalled();
 });
 
 describe('contract attachment additions', () => {

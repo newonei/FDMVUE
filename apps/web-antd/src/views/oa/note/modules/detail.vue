@@ -4,9 +4,11 @@ import type { OaNoteApi } from '#/api/oa/note';
 import { ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
+import { getFileNameFromUrl } from '@vben/utils';
 
 import { getNote } from '#/api/oa/note';
 import { useDescription } from '#/components/description';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 
 import { useDetailSchema } from '../data';
 
@@ -56,16 +58,14 @@ const [Modal, modalApi] = useVbenModal({
       </template>
       <template #fileUrls="{ data }">
         <template v-if="data?.fileUrls?.length">
-          <a
-            v-for="(url, index) in data.fileUrls"
+          <FilePreviewButton
+            v-for="url in data.fileUrls"
             :key="url"
-            class="mr-2.5 text-primary"
-            :href="url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            附件 {{ (index as number) + 1 }}
-          </a>
+            :name="getFileNameFromUrl(url)"
+            :url="url"
+            show-name
+            size="small"
+          />
         </template>
         <span v-else>-</span>
       </template>

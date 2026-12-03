@@ -453,7 +453,7 @@ export function useGridColumns(): VxeTableGridOptions<FdmdataEcInvoiceApplyApi.E
     {
       field: 'invoiceFileUrl',
       title: '附件',
-      width: 80,
+      minWidth: 180,
       slots: { default: 'attachment' },
     },
     {

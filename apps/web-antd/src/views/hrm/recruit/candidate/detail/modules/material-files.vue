@@ -3,24 +3,17 @@ import type { HrmRecruitCandidateApi } from '#/api/hrm/recruit/candidate';
 
 import { computed } from 'vue';
 
-import {
-  downloadFileFromUrl,
-  getFileNameFromUrl,
-  openWindow,
-} from '@vben/utils';
+import { downloadFileFromUrl, getFileNameFromUrl } from '@vben/utils';
 
 import { Button, Empty } from 'ant-design-vue';
+
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 
 const props = defineProps<{
   candidate: HrmRecruitCandidateApi.RecruitCandidate;
 }>();
 
 const resumeUrls = computed(() => props.candidate.resumeUrls || []);
-
-/** 预览附件 */
-function handlePreview(url: string) {
-  openWindow(url);
-}
 
 /** 下载附件 */
 function handleDownload(url: string) {
@@ -35,9 +28,8 @@ function handleDownload(url: string) {
       :key="url"
       class="flex items-center justify-between gap-4 border-b py-3 last:border-b-0"
     >
-      <span class="min-w-0 truncate">{{ getFileNameFromUrl(url) }}</span>
+      <FilePreviewButton :name="getFileNameFromUrl(url)" :url="url" show-name />
       <div class="shrink-0">
-        <Button type="link" @click="handlePreview(url)">预览</Button>
         <Button type="link" @click="handleDownload(url)">下载</Button>
       </div>
     </div>

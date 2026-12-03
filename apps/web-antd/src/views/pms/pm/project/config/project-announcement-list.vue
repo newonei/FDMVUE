@@ -5,6 +5,7 @@ import type { PmsProjectAnnouncementApi } from '#/api/pms/pm/project/announcemen
 import { ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
+import { getFileNameFromUrl } from '@vben/utils';
 
 import { Button, Dropdown, Menu, message } from 'ant-design-vue';
 
@@ -13,6 +14,7 @@ import {
   deleteProjectAnnouncement,
   getProjectAnnouncementList,
 } from '#/api/pms/pm/project/announcement';
+import FilePreviewButton from '#/views/fdmplatform/components/FilePreviewButton.vue';
 
 import { useAnnouncementColumns } from './data';
 import ProjectAnnouncementForm from './modules/announcement-form.vue';
@@ -96,8 +98,13 @@ async function handleDelete(id: number) {
           <Button type="link">{{ row.fileUrls.length }} 个附件</Button>
           <template #overlay>
             <Menu>
-              <Menu.Item v-for="(url, index) in row.fileUrls" :key="url">
-                <a :href="url" target="_blank">附件 {{ Number(index) + 1 }}</a>
+              <Menu.Item v-for="url in row.fileUrls" :key="url">
+                <FilePreviewButton
+                  :name="getFileNameFromUrl(url)"
+                  :url="url"
+                  show-name
+                  size="small"
+                />
               </Menu.Item>
             </Menu>
           </template>

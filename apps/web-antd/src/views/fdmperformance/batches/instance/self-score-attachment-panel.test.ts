@@ -243,11 +243,27 @@ afterEach(() => {
 });
 
 describe('员工自评附件预览', () => {
+  it('正在上传的附件可以通过文件名预览本地文件', async () => {
+    api.uploadSelfScoreAttachment.mockReturnValue(new Promise(() => {}));
+    await mount(undefined, undefined, true);
+    const attachment = file('佐证.pdf');
+    await chooseFiles([attachment]);
+
+    click(attachment.name);
+    await flush();
+
+    expect(createObjectURL).toHaveBeenCalledExactlyOnceWith(attachment);
+    expect(api.downloadSelfScoreAttachment).not.toHaveBeenCalled();
+    expect(
+      host.querySelector('[data-preview-name]')?.getAttribute('data-preview-name'),
+    ).toBe(attachment.name);
+  });
+
   it.each(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pdf', 'csv', 'zip', 'png'])(
     '只读查看者也可以在线打开 %s 附件，并在关闭后释放预览组件',
     async (extension) => {
       await mount(`佐证.${extension}`, 'application/octet-stream');
-      click('预览');
+      click(`佐证.${extension}`);
       await flush();
       expect(api.downloadSelfScoreAttachment).toHaveBeenCalledWith('attachment-1');
       expect(api.getSelfScoreAttachmentDownloadUrl).not.toHaveBeenCalled();
@@ -266,7 +282,7 @@ describe('员工自评附件预览', () => {
   it('附件内容加载失败时展示错误并不创建预览 URL', async () => {
     api.downloadSelfScoreAttachment.mockRejectedValue(new Error('Forbidden'));
     await mount('佐证.docx');
-    click('预览');
+    click('佐证.docx');
     await flush();
     expect(host.querySelector('[data-preview-url]')).toBeNull();
     expect(error).toHaveBeenCalledWith('附件预览内容加载失败，请稍后重试');
@@ -277,7 +293,7 @@ describe('员工自评附件预览', () => {
     let resolveContent!: (value: Blob) => void;
     api.downloadSelfScoreAttachment.mockReturnValue(new Promise<Blob>((resolve) => { resolveContent = resolve; }));
     await mount('佐证.xlsx');
-    click('预览');
+    click('佐证.xlsx');
     instanceId.value = 2;
     await flush();
     resolveContent(new Blob(['old-instance']));
@@ -288,7 +304,7 @@ describe('员工自评附件预览', () => {
 
   it('卸载面板时释放附件 Blob URL', async () => {
     await mount('佐证.pdf');
-    click('预览');
+    click('佐证.pdf');
     await flush();
     unmount!();
     unmount = undefined;

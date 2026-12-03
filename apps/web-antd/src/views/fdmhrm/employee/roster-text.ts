@@ -1,12 +1,24 @@
-import type { RosterRow } from '#/api/fdmhrm/roster';
+import type { RosterImportMode, RosterRow } from '#/api/fdmhrm/roster';
 
 export const rosterColumns = ['工号', '姓名', '主岗编码', '生效日期', '账号ID'];
-export function parseRoster(text: string): RosterRow[] {
+export function columnsForRoster(mode: RosterImportMode) {
+  return mode === 'EXISTING_STAFF'
+    ? ['工号', '姓名', '主岗编码', '在岗确认日', '账号ID']
+    : rosterColumns;
+}
+
+export function parseRoster(
+  text: string,
+  mode: RosterImportMode = 'ENTRY',
+): RosterRow[] {
+  const columns = columnsForRoster(mode);
   const lines = text
     .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
     .filter((line) => line.trim().length > 0);
-  if (lines[0]?.trim() === rosterColumns.join('\t')) lines.shift();
+  if (lines[0]?.trim() === columns.join('\t')) lines.shift();
+  else if (lines[0]?.startsWith('工号\t姓名\t主岗编码\t'))
+    throw new Error('表头与当前建档类型不符，请使用所选类型的模板');
   if (lines.length === 0 || lines.length > 50)
     throw new Error('请提供 1 至 50 行员工资料');
   return lines.map((line, index) => {
@@ -27,7 +39,7 @@ export function parseRoster(text: string): RosterRow[] {
       Number.isNaN(date.valueOf()) ||
       date.toISOString().slice(0, 10) !== effectiveDate
     )
-      throw new Error(`第 ${index + 1} 行生效日期应为有效的 YYYY-MM-DD`);
+      throw new Error(`第 ${index + 1} 行${columns[3]}应为有效的 YYYY-MM-DD`);
     if (
       account &&
       (!/^[1-9]\d*$/.test(account) || !Number.isSafeInteger(Number(account)))

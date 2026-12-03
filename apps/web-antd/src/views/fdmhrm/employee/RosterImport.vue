@@ -3,6 +3,7 @@ import type { EmployeeDirectory } from './employment';
 
 import type {
   RosterAccountCandidate,
+  RosterImportMode,
   RosterInput,
   RosterPreview,
   RosterReceipt,
@@ -18,6 +19,8 @@ import {
   Checkbox,
   Drawer,
   Input,
+  RadioButton,
+  RadioGroup,
   Select,
   Space,
   Table,
@@ -33,7 +36,7 @@ import {
 
 import { departmentOptions } from './employment';
 import { appendRoster, rosterFile, rosterWorkbook } from './roster-file';
-import { parseRoster, rosterColumns } from './roster-text';
+import { columnsForRoster, parseRoster } from './roster-text';
 import RosterAccountPicker from './RosterAccountPicker.vue';
 import RosterEntry from './RosterEntry.vue';
 
@@ -46,6 +49,14 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; saved: [] }>();
 const company = ref(props.companyId);
 const department = ref(props.deptId);
+const mode = ref<RosterImportMode>('ENTRY');
+const existing = computed(() => mode.value === 'EXISTING_STAFF');
+const dateLabel = computed(() =>
+  existing.value ? '在岗确认日' : '入职生效日',
+);
+const templateName = computed(() =>
+  existing.value ? '存量在岗主岗模板' : '首批员工主岗模板',
+);
 const departments = computed(() =>
   departmentOptions(props.directory, company.value),
 );
@@ -81,28 +92,33 @@ watch(
   },
   { flush: 'sync' },
 );
-watch([company, department], ([companyId, deptId], [oldCompany, oldDept]) => {
-  if (oldCompany && oldDept) {
-    drafts.set(`${oldCompany}/${oldDept}`, {
-      text: text.value,
-      evidence: evidence.value,
-    });
-  }
-  const draft =
-    companyId && deptId ? drafts.get(`${companyId}/${deptId}`) : undefined;
-  text.value = draft?.text ?? '';
-  evidence.value = draft?.evidence ?? '';
-  entering.value = false;
-  choosingAccount.value = false;
-  seed.value = undefined;
-  receiptId.value = undefined;
-  receiptLines.value = [];
-  receiptError.value = '';
-  receiptLoading.value = false;
-  ++receiptVersion;
-});
 watch(
-  [text, evidence, company, department],
+  [company, department, mode],
+  ([companyId, deptId, currentMode], [oldCompany, oldDept, oldMode]) => {
+    if (oldCompany && oldDept) {
+      drafts.set(`${oldCompany}/${oldDept}/${oldMode}`, {
+        text: text.value,
+        evidence: evidence.value,
+      });
+    }
+    const draft =
+      companyId && deptId
+        ? drafts.get(`${companyId}/${deptId}/${currentMode}`)
+        : undefined;
+    text.value = draft?.text ?? '';
+    evidence.value = draft?.evidence ?? '';
+    entering.value = false;
+    choosingAccount.value = false;
+    seed.value = undefined;
+    receiptId.value = undefined;
+    receiptLines.value = [];
+    receiptError.value = '';
+    receiptLoading.value = false;
+    ++receiptVersion;
+  },
+);
+watch(
+  [text, evidence, company, department, mode],
   () => {
     ++revision;
     submitted.value = undefined;
@@ -142,14 +158,19 @@ async function inspect() {
   submitted.value = undefined;
   checked.value = false;
   try {
-    const input = {
+    const input: RosterInput = {
       companyId: company.value,
       deptId: department.value,
       evidenceRef: evidence.value.trim(),
-      rows: parseRoster(text.value),
+      ...(existing.value ? { importMode: 'EXISTING_STAFF' as const } : {}),
+      rows: parseRoster(text.value, mode.value),
     };
     const result = await previewRoster(input);
     if (version === revision) {
+      if ((result.importMode ?? 'ENTRY') !== mode.value)
+        throw new Error(
+          '服务未确认所选建档类型，本次不能提交。请核对服务版本后重新预览。',
+        );
       preview.value = result;
       submitted.value = input;
       requestKey =
@@ -169,6 +190,8 @@ async function confirm() {
     !checked.value ||
     !submitted.value ||
     !preview.value?.previewHash ||
+    (preview.value.importMode ?? 'ENTRY') !== mode.value ||
+    (submitted.value.importMode ?? 'ENTRY') !== mode.value ||
     busy.value
   )
     return;
@@ -183,7 +206,9 @@ async function confirm() {
       verified: checked.value,
     });
     text.value = '';
-    notice.value = `批次 #${id} 已为 ${count} 人建立主岗任职`;
+    notice.value = existing.value
+      ? `批次 #${id} 已为 ${count} 人登记存量在岗，实际入职日期留空。`
+      : `批次 #${id} 已为 ${count} 人建立主岗任职`;
     emit('saved');
     await loadHistory();
   } catch (error) {
@@ -195,22 +220,24 @@ async function confirm() {
 }
 function template() {
   const url = URL.createObjectURL(
-    new Blob([`\uFEFF${rosterColumns.join('\t')}\r\n`], {
+    new Blob([`\uFEFF${columnsForRoster(mode.value).join('\t')}\r\n`], {
       type: 'text/tab-separated-values;charset=utf-8',
     }),
   );
   const a = document.createElement('a');
   a.href = url;
-  a.download = '首批员工主岗模板.tsv';
+  a.download = `${templateName.value}.tsv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function downloadWorkbook() {
+  const selectedMode = mode.value;
+  const filename = templateName.value;
   try {
     const x = await import('xlsx');
     x.writeFile(
-      await rosterWorkbook(props.directory.posts),
-      '首批员工主岗模板.xlsx',
+      await rosterWorkbook(props.directory.posts, selectedMode),
+      `${filename}.xlsx`,
     );
   } catch {
     errorMessage.value = '生成主岗工作簿失败，请重试或下载 TSV 模板';
@@ -218,7 +245,7 @@ async function downloadWorkbook() {
 }
 function addRows(rows: RosterRow[]) {
   try {
-    text.value = appendRoster(text.value, rows);
+    text.value = appendRoster(text.value, rows, mode.value);
     errorMessage.value = '';
     entering.value = false;
   } catch (error) {
@@ -239,7 +266,7 @@ async function importFile(event: Event) {
   const version = revision;
   uploading.value = true;
   try {
-    const rows = await rosterFile(file);
+    const rows = await rosterFile(file, mode.value);
     if (version === revision) {
       addRows(rows);
       if (!errorMessage.value)
@@ -281,6 +308,12 @@ const lines = computed(
       check: line.issues.join('；') || '可建档',
     })) ?? [],
 );
+function receiptReason(row: Pick<RosterReceiptLine, 'entryDate' | 'reason'>) {
+  if (row.reason === 'EXISTING_STAFF') return '存量在岗登记';
+  if (row.reason === 'ENTRY' || (!row.reason && row.entryDate))
+    return '入职建档';
+  return '—';
+}
 </script>
 
 <template>
@@ -314,19 +347,36 @@ const lines = computed(
         <Button @click="downloadWorkbook">下载 Excel 模板</Button>
         <Button @click="template">下载 TSV 模板</Button>
       </Space>
+      <Space wrap>
+        <span>建档类型</span>
+        <RadioGroup
+          v-model:value="mode"
+          :disabled="busy || uploading"
+          aria-label="建档类型"
+        >
+          <RadioButton value="ENTRY">入职建档</RadioButton>
+          <RadioButton value="EXISTING_STAFF">存量在岗登记</RadioButton>
+        </RadioGroup>
+      </Space>
+      <Alert
+        v-if="existing"
+        type="info"
+        show-icon
+        message="存量在岗登记按核准名单的在岗确认日建立首段主岗，实际入职日期留空。"
+      />
       <label>核验依据编号<Input
           v-model:value="evidence"
           :disabled="busy"
           :maxlength="120"
           placeholder="例如经批准的部门任职名单编号"
       /></label>
-      <label>从表格粘贴工号、姓名、主岗编码、生效日期、账号 ID（可空），每批最多 50
-        人
+      <label>从表格粘贴工号、姓名、主岗编码、{{ dateLabel }}、账号
+        ID（可空），每批最多 50 人
         <Textarea
           v-model:value="text"
           :disabled="busy"
           :rows="6"
-          placeholder="用制表符分列，每人一行，生效日期填写 YYYY-MM-DD"
+          :placeholder="`用制表符分列，每人一行，${dateLabel}填写 YYYY-MM-DD`"
         />
       </label>
       <Space wrap>
@@ -360,7 +410,7 @@ const lines = computed(
       </Space>
       <RosterAccountPicker
         v-if="choosingAccount && company && department"
-        :key="`${company}-${department}`"
+        :key="`${company}-${department}-${mode}`"
         :company-id="company"
         :dept-id="department"
         @choose="openEntry"
@@ -368,7 +418,8 @@ const lines = computed(
       />
       <RosterEntry
         v-if="entering && company && department"
-        :key="`${company}-${department}`"
+        :key="`${company}-${department}-${mode}`"
+        :date-label="dateLabel"
         :company-id="company"
         :dept-id="department"
         :posts="directory.posts"
@@ -411,7 +462,7 @@ const lines = computed(
             { title: '工号', dataIndex: 'employeeNo' },
             { title: '姓名', dataIndex: 'name' },
             { title: '岗位', dataIndex: 'postName' },
-            { title: '生效日期', dataIndex: 'effectiveDate' },
+            { title: dateLabel, dataIndex: 'effectiveDate' },
             { title: '账号 ID', dataIndex: 'userId' },
             { title: '账号名称', dataIndex: 'accountName' },
             { title: '核对结果', dataIndex: 'check' },
@@ -421,7 +472,7 @@ const lines = computed(
           v-model:checked="checked"
           :disabled="!preview.previewHash || busy"
         >
-          已对照任职名单逐人核验岗位、生效日及所填账号
+          已对照任职名单逐人核验岗位、{{ dateLabel }}及所填账号
         </Checkbox>
         <div>
           <Button
@@ -429,7 +480,7 @@ const lines = computed(
             :disabled="!checked || !preview.previewHash || busy"
             @click="confirm"
           >
-            确认整批建档
+            {{ existing ? '确认登记存量在岗' : '确认整批建档' }}
           </Button>
         </div>
       </template>
@@ -479,13 +530,31 @@ const lines = computed(
               { title: '批次行号', dataIndex: 'lineNo' },
               { title: '工号', dataIndex: 'employeeNo' },
               { title: '姓名', key: 'name' },
-              { title: '入职主岗', dataIndex: 'entryPost' },
-              { title: '入职生效日', dataIndex: 'entryDate' },
+              { title: '建档类型', key: 'reason' },
+              { title: '首段主岗', dataIndex: 'entryPost' },
+              { title: '在岗确认日', key: 'confirmedOn' },
+              { title: '入职生效日', key: 'entryDate' },
             ]"
           >
             <template #bodyCell="{ column, record }">
               <span v-if="column.key === 'name'">{{
                 record.name ?? '当前部门范围不可见'
+              }}</span>
+              <span v-else-if="column.key === 'reason'">{{
+                receiptReason({
+                  reason: record.reason,
+                  entryDate: record.entryDate,
+                })
+              }}</span>
+              <span v-else-if="column.key === 'confirmedOn'">{{
+                record.reason === 'EXISTING_STAFF'
+                  ? (record.effectiveDate ?? '—')
+                  : '—'
+              }}</span>
+              <span v-else-if="column.key === 'entryDate'">{{
+                record.reason === 'EXISTING_STAFF'
+                  ? '—'
+                  : (record.entryDate ?? '—')
               }}</span>
             </template>
           </Table>
