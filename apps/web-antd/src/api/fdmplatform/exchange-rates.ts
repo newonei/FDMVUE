@@ -33,10 +33,14 @@ export interface CurrencyConversion extends ExchangeRate {
 }
 export type ReceiptConversion = CurrencyConversion;
 const base = '/fdmplatform/v1/fx-rates';
-export function getExchangeRates(date: string) {
+export function getExchangeRates(
+  date: string,
+  options?: Pick<RequestClientConfig, 'signal' | 'silent'>,
+) {
   return requestClient.get<ExchangeRateBundle>(base, {
     params: { date },
     timeout: 120_000,
+    ...options,
   });
 }
 export function fetchExchangeRates(date: string, idempotencyKey: string) {

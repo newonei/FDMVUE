@@ -31,7 +31,7 @@ import {
   ref,
   watch,
 } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
@@ -164,6 +164,14 @@ const canConfigure = computed(() =>
 );
 
 const route = useRoute();
+const router = useRouter();
+const canReconcileByEmployment = computed(
+  () =>
+    canQuery.value &&
+    hasAccessByCodes(['fdmhrm:attendance:query']) &&
+    hasAccessByCodes(['fdmhrm:attendance:payroll']) &&
+    router?.hasRoute('FdmHrmAttendance'),
+);
 const linkedMonth = () => {
   const value = route?.query.month;
   return typeof value === 'string' && validMonth(value) ? value : undefined;
@@ -1383,6 +1391,16 @@ function showNotice(item: PayrollPeriodDelivery) {
         </div>
         <div v-if="canQuery && tab !== 'settings'" class="actions">
           <button
+            v-if="tab === 'overall' && canReconcileByEmployment"
+            class="button"
+            title="打开考勤与核薪，选择任职公司、部门和工资月逐人对账"
+            type="button"
+            @click="router.push({ name: 'FdmHrmAttendance' })"
+          >
+            <SquareCheckBig :size="17" aria-hidden="true" />
+            按任职公司核对
+          </button>
+          <button
             v-if="tab === 'overall'"
             class="button reconciliation-shortcut"
             title="查看全部月度导入批次的工资核对结果"
@@ -1485,15 +1503,20 @@ function showNotice(item: PayrollPeriodDelivery) {
             </select>
             <ChevronDown :size="13" />
           </label>
-          <label class="filter"><span>归属公司</span><select
+          <label class="filter" title="选项来自已导入工资表的「所属公司」列">
+            <span>工资表归属公司</span>
+            <select
               :value="company"
-              aria-label="归属公司"
+              aria-label="工资表归属公司"
               @change="changeCompany"
             >
-              <option value="">全部归属公司</option>
+              <option value="">全部工资表归属公司</option>
               <option v-for="name in companies" :key="name">
                 {{ name }}
-              </option></select><ChevronDown :size="13" /></label>
+              </option>
+            </select>
+            <ChevronDown :size="13" />
+          </label>
           <label class="filter">
             <span>实际发薪公司</span>
             <select v-model="payingCompany" aria-label="实际发薪公司">

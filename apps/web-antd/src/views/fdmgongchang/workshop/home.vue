@@ -424,6 +424,7 @@ const taskColumns = computed<TableColumnsType<ScheduleApi.Task>>(() => {
     ...(isLamination ? [output] : []),
     { key: 'progress', title: '计划 / 累计已报', width: isLamination ? 205 : 125 },
     ...(props.process === 'SLICE' ? [{ key: 'sliceBoards', title: '领用板材数量', width: 150 }] : []),
+    { key: 'lastReportDate', title: '报工日期', width: 110 },
     ...(isLamination ? [] : [output]),
   ];
 });
@@ -604,7 +605,7 @@ v-model:expanded-row-keys="expandedOrderKeys" class="workshop-order-table" :colu
             <Table
               class="workshop-task-table" :columns="taskColumns" :data-source="order.tasks" :row-selection="selection(order as WorkshopOrder)"
               :custom-row="(task: WorkshopOrder['tasks'][number]) => ({ class: 'workshop-task-row', 'data-task-id': task.id, 'data-progress-color': task.progress.color })"
-              row-key="id" :pagination="false" :scroll="{ x: props.process === 'LAMINATE' ? 1600 : props.process === 'SLICE' ? 1505 : 1355 }" bordered size="small"
+              row-key="id" :pagination="false" :scroll="{ x: props.process === 'LAMINATE' ? 1710 : props.process === 'SLICE' ? 1615 : 1465 }" bordered size="small"
 >
               <template #bodyCell="{ column, record: task }">
                 <template v-if="column.key === 'task'">
@@ -659,6 +660,9 @@ v-model:expanded-row-keys="expandedOrderKeys" class="workshop-order-table" :colu
                   <div v-if="mixOutputLines(task as ScheduleApi.Task).length" class="mt-1 text-xs leading-4">
                     <div v-for="line in mixOutputLines(task as ScheduleApi.Task)" :key="line.label" class="flex items-baseline gap-1.5"><span class="shrink-0 text-muted-foreground">{{ line.label }}</span><span class="break-words">{{ line.value }}</span></div>
                   </div>
+                </template>
+                <template v-else-if="column.key === 'lastReportDate'">
+                  <span class="whitespace-nowrap tabular-nums" title="最近一次有效报工日期">{{ dateText(task.lastReportDate) || '—' }}</span>
                 </template>
                 <template v-else-if="column.key === 'progress'">
                   <div v-if="adjustedBoards(task as ScheduleApi.Task) !== undefined" class="text-base text-primary">选板后计划 <b>{{ formatQty(adjustedBoards(task as ScheduleApi.Task)) }}</b> {{ task.unit }}</div>

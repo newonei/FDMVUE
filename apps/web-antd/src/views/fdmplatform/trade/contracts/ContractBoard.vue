@@ -91,6 +91,7 @@ import {
   tabLabels,
   yearRange,
 } from './model';
+import { useContractBoardConversions } from './useContractBoardConversions';
 
 import '../../components/compact-tables.css';
 
@@ -116,6 +117,9 @@ const directory = ref<Directory>();
 provide('fdmPlatformDirectory', directory);
 const overview = ref<ContractBoardOverview>();
 const rows = ref<ContractBoardRow[]>([]);
+const conversions = useContractBoardConversions(() =>
+  routeActive.value ? rows.value : [],
+);
 const { statusFor, refresh: refreshReviewStatuses } = useAiReviewStatuses(() =>
   routeActive.value
     ? rows.value.map((row) => ({ docType: reviewType(row), docId: row.id }))
@@ -263,7 +267,7 @@ const boardColumns = computed(() =>
         {
           title: '金额',
           key: 'jzAmount',
-          width: 130,
+          width: 220,
           align: 'right' as const,
           ...sortable('AMOUNT'),
         },
@@ -287,7 +291,7 @@ const boardColumns = computed(() =>
         {
           title: '金额 / 收款',
           key: 'money',
-          width: 178,
+          width: 230,
           ...sortable('AMOUNT'),
         },
         { title: '负责人', key: 'owner', width: 110 },
@@ -1096,26 +1100,48 @@ onMounted(async () => {
                 :class="dueText(record as ContractBoardRow).tone"
                 >{{ dueText(record as ContractBoardRow).sub }}</span>
             </div>
-            <div v-else-if="column.key === 'money'" class="cell">
-              <span class="strong num">{{
-                amountText(record.amount, record.currency)
-              }}</span>
-              <span class="bar" aria-hidden="true">
-                <i
-                  class="paid"
-                  :style="{
-                    width: `${receiptBar(record as ContractBoardRow).paid}%`,
-                  }"
-                ></i><i
-                  class="pend"
-                  :style="{
-                    width: `${receiptBar(record as ContractBoardRow).pending}%`,
-                  }"
-                ></i>
-              </span>
-              <span class="sub">{{
-                receiptBar(record as ContractBoardRow).text
-              }}</span>
+            <div
+              v-else-if="column.key === 'money' || column.key === 'jzAmount'"
+              class="cell"
+              :class="{ end: column.key === 'jzAmount' }"
+            >
+              <div class="contract-total num">
+                <span class="strong">{{
+                  amountText(record.amount, record.currency)
+                }}</span>
+                <span
+                  v-if="conversions.get(record.id)?.amount !== undefined"
+                  class="strong contract-total-cny"
+                  :title="conversions.get(record.id)?.title"
+                >
+                  ≈ {{ amountText(conversions.get(record.id)?.amount, 'CNY') }}
+                </span>
+                <span
+                  v-else-if="conversions.get(record.id)?.message"
+                  class="sub"
+                >
+                  {{ conversions.get(record.id)?.message }}
+                </span>
+              </div>
+              <template v-if="column.key === 'money'">
+                <span class="bar" aria-hidden="true">
+                  <i
+                    class="paid"
+                    :style="{
+                      width: `${receiptBar(record as ContractBoardRow).paid}%`,
+                    }"
+                  ></i><i
+                    class="pend"
+                    :style="{
+                      width: `${receiptBar(record as ContractBoardRow).pending}%`,
+                    }"
+                  ></i>
+                </span>
+                <span class="sub">{{
+                  receiptBar(record as ContractBoardRow).text
+                }}</span>
+              </template>
+              <span v-else-if="!record.currency" class="sub">币种未注明</span>
             </div>
             <div v-else-if="column.key === 'owner'" class="cell">
               <span class="strong normal">{{
@@ -1126,12 +1152,6 @@ onMounted(async () => {
             <span v-else-if="column.key === 'signed'" class="num">{{
               record.signedDate ?? '—'
             }}</span>
-            <div v-else-if="column.key === 'jzAmount'" class="cell end">
-              <span class="strong num">{{
-                amountText(record.amount, record.currency)
-              }}</span>
-              <span v-if="!record.currency" class="sub">币种未注明</span>
-            </div>
             <Tag
               v-else-if="column.key === 'ship'"
               :color="
@@ -1626,6 +1646,20 @@ onMounted(async () => {
 
 .num {
   font-variant-numeric: tabular-nums;
+}
+
+.contract-total {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+.end .contract-total {
+  justify-content: flex-end;
+}
+
+.contract-total-cny {
+  color: color-mix(in srgb, hsl(var(--success)) 55%, hsl(var(--foreground)));
 }
 
 .tags {

@@ -242,6 +242,8 @@ export namespace FdmgongchangScheduleApi {
     workerNames?: null | string;
     /** 关联工序单的残次合计。 */
     defectQuantity?: Decimal | null;
+    /** 该任务最近一次有效报工的日期。 */
+    lastReportDate?: DateValue;
     laminationActuals?: null | {
       backDefectQuantity?: Decimal | null;
       backGoodQuantity: Decimal;

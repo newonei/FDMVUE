@@ -713,10 +713,10 @@ function openEmployee(key: string) {
               </option>
             </select>
           </label>
-          <label>
-            <span>归属公司</span>
+          <label title="选项来自已导入工资表的「所属公司」列">
+            <span>工资表归属公司</span>
             <select v-model="company" @change="changeOrganization('company')">
-              <option value="">全部归属公司</option>
+              <option value="">全部工资表归属公司</option>
               <option v-for="item in companies" :key="item" :value="item">
                 {{ item }}
               </option>

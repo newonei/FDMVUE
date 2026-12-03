@@ -587,7 +587,7 @@ describe('workbench page', () => {
 
   it.each(['CUT', 'LAMINATE', 'EMBOSS', 'PUNCH', 'ENGRAVE', 'FOLD'])('prefills unreported planned output as integers for the %s workshop', async (code) => {
     const process = { code, label: code, outputLabel: '片材', outputStage: 'CUT', outputUnit: '片', sources: ['CUT'] };
-    const task = { ...my.tasks[0]!, process: code, actualQuantity: '10.000', defectQuantity: '2.000' };
+    const task = { ...my.tasks[0]!, process: code, actualQuantity: '10.000', defectQuantity: '2.000', lastReportDate: [2026, 11, 27] };
     mocks.my.mockResolvedValue({ ...workshop(), processes: [process], workshopProcess: process, workshopTasks: [task] });
     await mount(code); await expandOrder('HT-001'); await selectTask(31);
     expect(document.querySelector<HTMLInputElement>('#good-HT-001-31')!.value).toBe('388');
@@ -597,7 +597,8 @@ describe('workbench page', () => {
     expect(document.querySelector<HTMLInputElement>('#good-HT-001-31')!.value).toBe('300');
     const headers = [...document.querySelectorAll('.workshop-task-table thead th')].map((element) => element.textContent);
     expect(headers.slice(1, 4)).toEqual(['成品要求', '任务 / 产品', '实际生产 / 计件人员']);
-    expect(headers.indexOf('本次良品')).toBeLessThan(headers.findIndex((value) => value?.startsWith('报工')));
+    expect(headers.indexOf(code === 'LAMINATE' ? '本次片材良品' : '本次良品')).toBeLessThan(headers.indexOf('报工日期'));
+    expect(document.querySelector('[data-task-id="31"] [title="最近一次有效报工日期"]')?.textContent).toBe('2026-11-27');
   });
 
   it('prefills planned boards, preserves edits, and reports converted output without selecting stock batches', async () => {
@@ -611,6 +612,7 @@ describe('workbench page', () => {
     expect(headers.slice(1, 3)).toEqual(['成品要求', '任务 / 产品']);
     expect(headers[headers.indexOf('计划 / 累计已报') + 1]).toBe('领用板材数量');
     const row = document.querySelector('[data-task-id="31"]')!;
+    expect(row.querySelector('[title="最近一次有效报工日期"]')?.textContent).toBe('—');
     expect(row.textContent).toContain('计划 365');
     expect(row.textContent).toContain('计划 25 张');
     expect(row.textContent).toContain('计划用板可开 375');
