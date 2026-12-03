@@ -109,6 +109,7 @@ const supportsAttachments = computed(() =>
     'CREATE_REQUEST',
     'GENERATE_ORDERS',
     'RECORD_ARRIVAL',
+    'REQUEST_REFUND',
     'RETURN_ARRIVAL',
     'REVERSE_RECEIPT',
     'SAVE_PLAN',
@@ -155,12 +156,21 @@ const approvalEditor = computed(() => {
     !action ||
     ![
       'CONFIRM_RECEIPT',
+      'CREATE_INVOICE',
       'CREATE_REQUEST',
+      'REQUEST_REFUND',
       'RESUBMIT_REQUEST_APPROVAL',
+      'REVERSE_RECEIPT',
     ].includes(action)
   )
     return undefined;
   return {
+    ...(action === 'REVERSE_RECEIPT'
+      ? {
+          visible: (payload: Record<string, unknown>) =>
+            payload.kind === 'REFUND',
+        }
+      : {}),
     existing(payload: Record<string, unknown>) {
       if (action === 'RESUBMIT_REQUEST_APPROVAL')
         return current.requests?.find(
@@ -522,9 +532,31 @@ async function execute(input: Record<string, unknown>, key: string) {
             ? request.id === payload.requestId
             : !current.requests?.some((entry) => entry.id === request.id)),
       );
+    const pendingInvoiceApproval =
+      action === 'CREATE_INVOICE' &&
+      latest.finance?.invoices?.some(
+        (invoice) =>
+          invoice.status === 'PENDING_APPROVAL' &&
+          !current.finance?.invoices?.some((entry) => entry.id === invoice.id),
+      );
+    const pendingRefundApproval =
+      (action === 'REQUEST_REFUND' ||
+        (action === 'REVERSE_RECEIPT' && payload.kind === 'REFUND')) &&
+      latest.finance?.receipts?.some(
+        (receipt) =>
+          receipt.kind === 'REFUND' &&
+          receipt.status === 'PENDING_APPROVAL' &&
+          !current.finance?.receipts?.some((entry) => entry.id === receipt.id),
+      );
     let successMessage = `${definition.value.title}成功`;
     if (pendingReceiptApproval) successMessage = '已提交回款审批';
     else if (submittedRequest) successMessage = '已提交采购申请审批';
+    else if (pendingInvoiceApproval) successMessage = '已提交开票审批';
+    else if (pendingRefundApproval) successMessage = '已提交退款审批';
+    else if (action === 'WITHDRAW_INVOICE_APPROVAL')
+      successMessage = '开票审批已撤回';
+    else if (action === 'WITHDRAW_REFUND_APPROVAL')
+      successMessage = '退款审批已撤回';
     message.success(successMessage);
     finishClose();
   } catch (error) {

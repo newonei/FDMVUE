@@ -36,6 +36,7 @@ export function relatedCreations(
       ];
     }
     case 'invoices': {
+      if (record.status !== 'VALID') return [];
       return [
         {
           kind: 'allocations',
@@ -77,6 +78,7 @@ export function relatedCreations(
           title: '新增发票核销',
         },
         { kind: 'refunds', action: 'REVERSE_RECEIPT', title: '登记退款或冲销' },
+        { kind: 'refunds', action: 'REQUEST_REFUND', title: '申请退款' },
       ];
     }
     case 'requests': {

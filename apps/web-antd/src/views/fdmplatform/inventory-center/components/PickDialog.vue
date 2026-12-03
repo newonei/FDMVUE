@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import type { PickRow } from './model';
 
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type {
   InventoryWarehouse,
   ProductionOrderOutboundCandidate,
-  StockOut,
-  Transfer,
 } from '#/api/fdmplatform/warehouse';
 
 import { computed, ref, watch } from 'vue';
@@ -16,6 +15,7 @@ import {
   Button,
   Input,
   InputNumber,
+  message,
   Modal,
   Select,
 } from 'ant-design-vue';
@@ -26,8 +26,11 @@ import {
   getInventoryWarehouses,
   getProductionOrderOutboundCandidates,
   getStocks,
+  isWarehouseApprovalRequest,
+  previewWarehouseApproval,
 } from '#/api/fdmplatform/warehouse';
 
+import DocumentApprovalCustomizationControl from '../../components/DocumentApprovalCustomizationControl.vue';
 import { errorText } from '../../data';
 import { localDate } from '../../purchase/quotes/comparison';
 import { qty } from '../../purchase/warehouse/model';
@@ -59,6 +62,7 @@ const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
 const submitted = ref(false);
+const approvalCustomization = ref<ApprovalCustomization>();
 let idempotencyKey = '';
 const form = ref({
   warehouseId: undefined as string | undefined,
@@ -124,6 +128,7 @@ watch(
   async (open) => {
     if (!open) return;
     idempotencyKey = crypto.randomUUID();
+    approvalCustomization.value = undefined;
     submitted.value = false;
     error.value = '';
     keyword.value = '';
@@ -145,31 +150,51 @@ watch(
 );
 watch(() => form.value.warehouseId, loadStocks);
 
+const otherOutRequest = computed(() => {
+  if (
+    transfer.value ||
+    errors.value.sheet ||
+    Object.keys(errors.value.lines).length > 0
+  )
+    return undefined;
+  return {
+    idempotencyKey,
+    warehouseId: form.value.warehouseId ?? '',
+    shippedDate: form.value.date || undefined,
+    destination: form.value.destination.trim(),
+    remark: form.value.remark.trim() || undefined,
+    lines: pickLines(rows.value),
+  };
+});
+
 async function save() {
   submitted.value = true;
   if (errors.value.sheet || Object.keys(errors.value.lines).length > 0) return;
   saving.value = true;
   error.value = '';
   try {
-    const lines = pickLines(rows.value);
-    const result: StockOut | Transfer = transfer.value
-      ? await createTransfer({
-          idempotencyKey,
-          fromWarehouseId: form.value.warehouseId ?? '',
-          toWarehouseId: form.value.toWarehouseId ?? '',
-          transferDate: form.value.date || undefined,
-          remark: form.value.remark.trim() || undefined,
-          lines,
-        })
-      : await createOtherOut({
-          idempotencyKey,
-          warehouseId: form.value.warehouseId ?? '',
-          shippedDate: form.value.date || undefined,
-          destination: form.value.destination.trim(),
-          remark: form.value.remark.trim() || undefined,
-          lines,
-        });
-    emit('saved', result.code);
+    if (transfer.value) {
+      const result = await createTransfer({
+        idempotencyKey,
+        fromWarehouseId: form.value.warehouseId ?? '',
+        toWarehouseId: form.value.toWarehouseId ?? '',
+        transferDate: form.value.date || undefined,
+        remark: form.value.remark.trim() || undefined,
+        lines: pickLines(rows.value),
+      });
+      emit('saved', result.code);
+    } else if (otherOutRequest.value) {
+      const result = await createOtherOut({
+        ...otherOutRequest.value,
+        approvalCustomization: approvalCustomization.value,
+      });
+      if (isWarehouseApprovalRequest(result)) {
+        message.success('出库审批单已保存，可在「我的审批」查看');
+        emit('close');
+      } else {
+        emit('saved', result.code);
+      }
+    }
   } catch (error_) {
     error.value = errorText(error_);
   } finally {
@@ -316,6 +341,16 @@ async function save() {
       </div>
     </div>
     <template #footer>
+      <DocumentApprovalCustomizationControl
+        v-if="otherOutRequest"
+        v-model="approvalCustomization"
+        :disabled="saving"
+        :preview="
+          () =>
+            otherOutRequest &&
+            previewWarehouseApproval('other-outs', otherOutRequest)
+        "
+      />
       <span class="stock-footer-count">将{{ name }} {{ count }} 行</span>
       <Button @click="emit('close')">取消</Button>
       <Button type="primary" :loading="saving" @click="save">

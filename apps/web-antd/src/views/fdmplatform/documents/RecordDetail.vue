@@ -49,7 +49,14 @@ import AttachmentPanel from '../components/AttachmentPanel.vue';
 import ContractFilesPanel from '../components/ContractFilesPanel.vue';
 import DocumentApprovalPanel from '../components/DocumentApprovalPanel.vue';
 import LineTable from '../components/LineTable.vue';
-import { errorText, label, money, receiptStatusLabel, rows } from '../data';
+import {
+  errorText,
+  invoiceStatusLabel,
+  label,
+  money,
+  receiptStatusLabel,
+  rows,
+} from '../data';
 import { formatTemporalField } from '../date-display';
 import { personLabel } from '../directory';
 import { contractLabel, documentLabel } from '../document-label';
@@ -216,17 +223,43 @@ const config = computed(() => documentDefinitions[props.kind]);
 const aiCheckType = computed(() => contractRecordAiCheckTypes[props.kind]);
 /** 回款记录用金智式抬头 + 分组字段，其它单据沿用通用字段表 */
 const receipt = computed(() => props.kind === 'receipts');
+const refund = computed(() => props.kind === 'refunds');
 const request = computed(() => props.kind === 'requests');
+const invoice = computed(() => props.kind === 'invoices');
+const invoiceApproval = computed(() =>
+  invoice.value
+    ? (record.value?.approval as
+        | undefined
+        | { instanceKey?: string; remark?: string })
+    : undefined,
+);
+const approvalRemark = computed(() => {
+  if (!invoice.value && !receipt.value && !refund.value && !request.value)
+    return undefined;
+  const remark = invoice.value
+    ? invoiceApproval.value?.remark
+    : record.value?.approvalRemark;
+  return typeof remark === 'string' ? remark : undefined;
+});
 const historicalRequest = computed(
   () => request.value && record.value && isHistoricalRequest(record.value),
 );
 const approvalTarget = computed(() => {
   if (!contract.value || !record.value) return undefined;
-  const { id, approvalInstanceKey, approvalApplicantUserId, approvalRemark } =
-    record.value;
+  const {
+    id,
+    approvalInstanceKey,
+    approvalApplicantUserId,
+    approvalRemark,
+    refundApproval,
+  } = record.value;
   const context = { id, contractId: contract.value.id };
   if (receipt.value)
     return { ...context, docType: 'CUSTOMER_RECEIPT' as const };
+  if (refund.value && refundApproval)
+    return { ...context, docType: 'CUSTOMER_REFUND' as const };
+  if (invoiceApproval.value?.instanceKey)
+    return { ...context, docType: 'SALES_INVOICE' as const };
   if (
     request.value &&
     (requestInApproval(record.value) ||
@@ -299,6 +332,14 @@ const actions = computed(() =>
       if (action === 'CONFIRM_RECEIPT')
         return record.value?.status === 'PENDING';
       if (action === 'VOID_INVOICE') return record.value?.status === 'VALID';
+      if (
+        ['WITHDRAW_INVOICE_APPROVAL', 'WITHDRAW_REFUND_APPROVAL'].includes(
+          action,
+        )
+      )
+        return record.value?.canWithdrawApproval === true;
+      if (action === 'REFRESH_RECEIPT_FX' && refund.value)
+        return record.value?.status === 'CONFIRMED';
       if (action === 'SUPPLEMENT_INVOICE')
         return (
           record.value?.status === 'VALID' &&
@@ -420,8 +461,9 @@ function display(key: string) {
     return transferStatusLabel(record.value?.transferStatus);
   if (key === 'allocationType') return allocationKind(record.value!);
   const value = record.value?.[key];
-  if (props.kind === 'receipts' && key === 'status')
+  if ((receipt.value || refund.value) && key === 'status')
     return receiptStatusLabel(value, record.value?.approvalStage);
+  if (invoice.value && key === 'status') return invoiceStatusLabel(value);
   const formatted =
     migrationCell(record.value ?? {}, key) ??
     receiptFxDisplay(record.value ?? {}, key) ??
@@ -855,18 +897,18 @@ const mainAction = computed(() => {
         </Button>
       </Space>
       <Alert
-        v-if="
-          (receipt || request) &&
-          typeof record.approvalRemark === 'string' &&
-          record.approvalRemark
-        "
-        :message="record.approvalRemark"
+        v-if="approvalRemark"
+        :message="approvalRemark"
         type="warning"
         show-icon
       />
       <DocumentApprovalPanel
         v-if="approvalTarget && open"
-        :key="request ? `${record.id}:${contract.version}` : record.id"
+        :key="
+          request || invoice || refund
+            ? `${record.id}:${contract.version}`
+            : record.id
+        "
         :target="approvalTarget"
         @changed="updated"
       />

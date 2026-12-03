@@ -50,6 +50,7 @@ const props = defineProps<{
     preview: (
       payload: Record<string, unknown>,
     ) => Promise<DocumentApprovalPreview | null>;
+    visible?: (values: Record<string, unknown>) => boolean;
   };
   definition?: ActionDefinition;
   error?: string;
@@ -67,11 +68,15 @@ const values = ref<FormValues>({});
 const lines = ref<FormValues[]>([]);
 const approvalCustomization = ref<ApprovalCustomization>();
 const approvalOpen = ref(false);
+const approvalVisible = computed(
+  () => props.approval?.visible?.(values.value) ?? true,
+);
 watch(
   [
     () => props.open,
     () => values.value.receiptId,
     () => values.value.requestId,
+    approvalVisible,
   ],
   () => {
     approvalCustomization.value = undefined;
@@ -449,7 +454,7 @@ function previewApproval() {
 function submit() {
   const payload = submissionPayload();
   if (!payload) return;
-  if (approvalCustomization.value)
+  if (approvalVisible.value && approvalCustomization.value)
     payload.approvalCustomization = approvalCustomization.value;
   emit('submit', payload, idempotencyKey.value);
 }
@@ -858,7 +863,7 @@ function setValue(target: FormValues, key: string, value: unknown) {
       </template>
       <slot name="attachments"></slot>
       <DocumentApprovalCustomizationControl
-        v-if="open && approval"
+        v-if="open && approval && approvalVisible"
         :key="`${values.receiptId ?? ''}:${values.requestId ?? ''}`"
         v-model="approvalCustomization"
         :disabled="saving"

@@ -6,19 +6,33 @@ import { onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 
 import { downloadFileFromBlobPart } from '@vben/utils';
 
-import { Alert, Button, Spin } from 'ant-design-vue';
+import { Alert, Button, message, Popconfirm, Spin } from 'ant-design-vue';
 
 import {
+  downloadInvoiceApprovalFile,
   downloadPurchaseRequestApprovalFile,
   downloadReceiptApprovalFile,
+  downloadRefundApprovalFile,
+  getInvoiceApprovalDocument,
+  getInvoiceApprovalFiles,
   getPurchaseRequestApprovalDocument,
   getPurchaseRequestApprovalFiles,
   getReceiptApprovalDocument,
   getReceiptApprovalFiles,
+  getRefundApprovalDocument,
+  getRefundApprovalFiles,
+  getWarehouseApprovalDocument,
 } from '#/api/fdmplatform/document-approval';
+import { withdrawWarehouseApprovalRequest } from '#/api/fdmplatform/warehouse';
 
 import FilePreviewButton from '../components/FilePreviewButton.vue';
-import { errorText, label, money, receiptStatusLabel } from '../data';
+import {
+  errorText,
+  invoiceStatusLabel,
+  label,
+  money,
+  receiptStatusLabel,
+} from '../data';
 import { formatTemporalField } from '../date-display';
 import {
   requestApprovalLabel,
@@ -29,6 +43,7 @@ const props = defineProps<{
   target: Partial<Pick<MyApprovalRow, 'docType'>> &
     Pick<MyApprovalRow, 'approvalId' | 'id'>;
 }>();
+const emit = defineEmits<{ updated: [] }>();
 
 interface PreviewFile {
   key: string;
@@ -37,10 +52,11 @@ interface PreviewFile {
 }
 
 interface PreviewDocument {
+  canWithdraw?: boolean;
   fields: [string, unknown][];
   items?: PurchaseRequestApprovalDocument['items'];
   currency?: string;
-  readFiles: () => Promise<PreviewFile[]>;
+  readFiles?: () => Promise<PreviewFile[]>;
 }
 
 const preview = shallowRef<PreviewDocument>();
@@ -51,6 +67,8 @@ const loadError = ref('');
 const fileError = ref('');
 const downloadError = ref('');
 const downloading = ref('');
+const withdrawError = ref('');
+const withdrawing = ref(false);
 let sequence = 0;
 
 function display(value: unknown) {
@@ -63,6 +81,62 @@ async function readDocument({
   docType,
   id,
 }: typeof props.target): Promise<PreviewDocument> {
+  if (docType === 'STOCK_IN' || docType === 'STOCK_OUT') {
+    const document = await getWarehouseApprovalDocument(approvalId);
+    if (document.id !== id || document.docType !== docType)
+      throw new Error('仓储原单与审批记录不匹配');
+    const statuses = {
+      PENDING_APPROVAL: '审批中',
+      POSTED: '已过账',
+      REJECTED: '审批驳回',
+      WITHDRAWN: '审批已撤回',
+    };
+    return {
+      canWithdraw:
+        document.status === 'PENDING_APPROVAL' && document.canWithdraw === true,
+      fields: [
+        ['单据编号', document.code],
+        ['单据名称', document.title],
+        ['单据状态', statuses[document.status]],
+        ['仓库', document.warehouseName],
+        ['来源', label(document.source)],
+        ['业务日期', formatTemporalField('date', document.date)],
+        ['金额', money(document.amount, document.currency, '—')],
+        ['单据摘要', document.summary],
+        ['审批说明', document.approvalRemark],
+      ],
+    };
+  }
+  if (docType === 'SALES_INVOICE') {
+    const invoice = await getInvoiceApprovalDocument(approvalId);
+    if (invoice.id !== id) throw new Error('开票原单与审批记录不匹配');
+    return {
+      fields: [
+        ['开票单号', invoice.docNo],
+        ['发票号码', invoice.invoiceNumber],
+        ['关联合同', invoice.contractName || invoice.contractCode],
+        ['客户', invoice.customerName],
+        ['开票主体', invoice.issuerName],
+        ['开票状态', invoiceStatusLabel(invoice.status)],
+        ['发票类型', label(invoice.type)],
+        ['票据类型', label(invoice.ticketKind)],
+        ['开票内容', invoice.content],
+        ['开票金额', money(invoice.amount, invoice.currency, '—')],
+        ['税额', money(invoice.taxAmount, invoice.currency, '—')],
+        ['开票日期', formatTemporalField('issuedAt', invoice.issuedAt)],
+        ['备注', invoice.remark],
+        ['审批说明', invoice.approvalRemark],
+      ],
+      async readFiles() {
+        const { items } = await getInvoiceApprovalFiles(approvalId);
+        return items.map(({ id, name }) => ({
+          key: id,
+          name,
+          read: () => downloadInvoiceApprovalFile(approvalId, id),
+        }));
+      },
+    };
+  }
   if (docType === 'PURCHASE_REQUEST') {
     const request = await getPurchaseRequestApprovalDocument(approvalId);
     if (request.id !== id) throw new Error('采购申请原单与审批记录不匹配');
@@ -98,6 +172,34 @@ async function readDocument({
       },
     };
   }
+  if (docType === 'CUSTOMER_REFUND') {
+    const refund = await getRefundApprovalDocument(approvalId);
+    if (refund.id !== id) throw new Error('退款原单与审批记录不匹配');
+    return {
+      fields: [
+        ['退款单号', refund.docNo],
+        ['关联合同', refund.contractName || refund.contractCode],
+        ['客户', refund.customerName],
+        ['单据状态', receiptStatusLabel(refund.status)],
+        ['退款金额', money(refund.amount, refund.currency, '—')],
+        ['原回款日期', formatTemporalField('receivedAt', refund.receivedAt)],
+        [
+          '退款日期',
+          formatTemporalField('cashMovementDate', refund.cashMovementDate),
+        ],
+        ['退款原因', refund.reason],
+        ['审批说明', refund.approvalRemark],
+      ],
+      async readFiles() {
+        const { items } = await getRefundApprovalFiles(approvalId);
+        return items.map(({ id, name }) => ({
+          key: id,
+          name,
+          read: () => downloadRefundApprovalFile(approvalId, id),
+        }));
+      },
+    };
+  }
   const receipt = await getReceiptApprovalDocument(approvalId);
   if (receipt.id !== id) throw new Error('回款原单与审批记录不匹配');
   return {
@@ -126,7 +228,7 @@ async function readDocument({
 
 async function loadFiles() {
   const document = preview.value;
-  if (!document || loadingFiles.value) return;
+  if (!document?.readFiles || loadingFiles.value) return;
   const run = sequence;
   loadingFiles.value = true;
   fileError.value = '';
@@ -150,6 +252,8 @@ async function load() {
   fileError.value = '';
   downloadError.value = '';
   downloading.value = '';
+  withdrawError.value = '';
+  withdrawing.value = false;
   try {
     const result = await readDocument(props.target);
     if (run === sequence) {
@@ -160,6 +264,24 @@ async function load() {
     if (run === sequence) loadError.value = errorText(error);
   } finally {
     if (run === sequence) loading.value = false;
+  }
+}
+
+async function withdraw() {
+  if (!preview.value?.canWithdraw || withdrawing.value) return;
+  const run = sequence;
+  withdrawing.value = true;
+  withdrawError.value = '';
+  try {
+    await withdrawWarehouseApprovalRequest(props.target.id);
+    if (run !== sequence) return;
+    message.success('仓储审批已撤回');
+    emit('updated');
+    await load();
+  } catch (error) {
+    if (run === sequence) withdrawError.value = errorText(error);
+  } finally {
+    if (run === sequence) withdrawing.value = false;
   }
 }
 
@@ -200,6 +322,22 @@ onBeforeUnmount(() => sequence++);
       </template>
     </Alert>
     <template v-else-if="preview">
+      <Alert
+        v-if="withdrawError"
+        :message="withdrawError"
+        show-icon
+        type="error"
+      />
+      <div v-if="preview.canWithdraw">
+        <Popconfirm
+          title="确认撤回这笔仓储审批？"
+          ok-text="确认撤回"
+          cancel-text="取消"
+          @confirm="withdraw"
+        >
+          <Button :loading="withdrawing" danger>撤回审批</Button>
+        </Popconfirm>
+      </div>
       <dl class="source-fields">
         <div v-for="[name, value] in preview.fields" :key="name">
           <dt>{{ name }}</dt>
@@ -251,7 +389,11 @@ onBeforeUnmount(() => sequence++);
         </div>
       </section>
 
-      <section class="source-section" aria-label="原单附件">
+      <section
+        v-if="preview.readFiles"
+        class="source-section"
+        aria-label="原单附件"
+      >
         <h3>原单附件</h3>
         <div v-if="loadingFiles" class="source-loading" role="status">
           <Spin size="small" /> 正在读取附件

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { InRow } from './model';
 
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type { ProcurementSetting } from '#/api/fdmplatform/procurement';
 import type { StockIn } from '#/api/fdmplatform/warehouse';
 
@@ -11,6 +12,7 @@ import {
   Button,
   Input,
   InputNumber,
+  message,
   Modal,
   Select,
   Switch,
@@ -20,8 +22,14 @@ import {
   getProcurementOrders,
   getProcurementSettings,
 } from '#/api/fdmplatform/procurement';
-import { createStockIn, getInboundLines } from '#/api/fdmplatform/warehouse';
+import {
+  createStockIn,
+  getInboundLines,
+  isWarehouseApprovalRequest,
+  previewWarehouseApproval,
+} from '#/api/fdmplatform/warehouse';
 
+import DocumentApprovalCustomizationControl from '../../components/DocumentApprovalCustomizationControl.vue';
 import { errorText } from '../../data';
 import { purchaseRowLabels } from '../manage/model';
 import { localDate } from '../quotes/comparison';
@@ -61,6 +69,12 @@ const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
 const submitted = ref(false);
+const inboundApprovals = ref<Record<string, ApprovalCustomization | undefined>>(
+  {},
+);
+const outboundApprovals = ref<
+  Record<string, ApprovalCustomization | undefined>
+>({});
 let idempotencyKey = '';
 const form = ref({
   warehouseId: undefined as string | undefined,
@@ -143,6 +157,8 @@ watch(
   async (open) => {
     if (!open) return;
     idempotencyKey = crypto.randomUUID();
+    inboundApprovals.value = {};
+    outboundApprovals.value = {};
     submitted.value = false;
     error.value = '';
     picked.value = undefined;
@@ -167,44 +183,64 @@ watch(
 );
 watch(picked, loadLines);
 
-async function save() {
-  submitted.value = true;
+const requests = computed(() => {
   const value = target.value;
   if (
     !value ||
     errors.value.sheet ||
     Object.keys(errors.value.lines).length > 0
   )
-    return;
+    return [];
+  return [...orderGroups(rows.value)].flatMap(([orderId, orderRows]) => {
+    const ids = {
+      contractId: orderRows[0]?.contractId ?? value.contractId,
+      orderId: orderId || value.orderId,
+    };
+    return [...warehouseGroups(orderRows, form.value.warehouseId)].map(
+      ([warehouseId, group]) => ({
+        key: `${ids.orderId}:${warehouseId}`,
+        label:
+          warehouses.value.find((entry) => entry.id === warehouseId)?.name ??
+          warehouseId,
+        payload: stockInPayload({ ...form.value, warehouseId }, group, {
+          ...ids,
+          idempotencyKey: `${idempotencyKey}:${ids.orderId}:${warehouseId}`,
+        }),
+      }),
+    );
+  });
+});
+
+async function save() {
+  submitted.value = true;
+  if (requests.value.length === 0) return;
   saving.value = true;
   error.value = '';
   const created: StockIn[] = [];
+  let approvalCount = 0;
   try {
-    // 每张采购单、每个仓库一张入库单；幂等键按单和仓库区分，失败后重试不会重复入库
-    for (const [orderId, orderRows] of orderGroups(rows.value)) {
-      const ids = {
-        contractId: orderRows[0]?.contractId ?? value.contractId,
-        orderId: orderId || value.orderId,
-      };
-      for (const [warehouseId, group] of warehouseGroups(
-        orderRows,
-        form.value.warehouseId,
-      )) {
-        created.push(
-          await createStockIn(
-            stockInPayload({ ...form.value, warehouseId }, group, {
-              ...ids,
-              idempotencyKey: `${idempotencyKey}:${ids.orderId}:${warehouseId}`,
-            }),
-          ),
-        );
-      }
+    for (const { key, payload } of requests.value) {
+      const result = await createStockIn({
+        ...payload,
+        approvalCustomization: inboundApprovals.value[key],
+        outboundApprovalCustomization: payload.directShip
+          ? outboundApprovals.value[key]
+          : undefined,
+      });
+      if (isWarehouseApprovalRequest(result)) approvalCount++;
+      else created.push(result);
     }
-    emit('saved', created[0]!, created);
+    if (approvalCount > 0)
+      message.success(
+        `${approvalCount} 张入库审批单已保存，可在「我的审批」查看`,
+      );
+    if (created[0]) emit('saved', created[0], created);
+    else emit('close');
   } catch (error_) {
+    const completed = created.length + approvalCount;
     error.value =
-      created.length > 0
-        ? `已生成 ${created.length} 张入库单，其余仓库失败：${errorText(error_)}`
+      completed > 0
+        ? `已有 ${completed} 张入库单登记或提交审批，其余失败：${errorText(error_)}`
         : errorText(error_);
   } finally {
     saving.value = false;
@@ -390,6 +426,33 @@ async function save() {
             </tr>
           </tbody>
         </table>
+      </div>
+    </div>
+    <div v-for="request in requests" :key="request.key" class="my-3">
+      <div v-if="requests.length > 1" class="mb-1">{{ request.label }}</div>
+      <div class="flex flex-wrap gap-3">
+        <DocumentApprovalCustomizationControl
+          v-model="inboundApprovals[request.key]"
+          :disabled="saving"
+          :preview="
+            () => previewWarehouseApproval('stock-ins', request.payload)
+          "
+        />
+        <div v-if="form.directShip" class="flex items-center gap-2">
+          <span>直发出库</span>
+          <DocumentApprovalCustomizationControl
+            v-model="outboundApprovals[request.key]"
+            :disabled="saving"
+            :preview="
+              () =>
+                previewWarehouseApproval(
+                  'stock-ins',
+                  request.payload,
+                  'STOCK_OUT',
+                )
+            "
+          />
+        </div>
       </div>
     </div>
     <template #footer>

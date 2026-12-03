@@ -132,6 +132,8 @@ export const statusLabels: Record<string, string> = {
   PARTIALLY_APPROVED: '部分确认',
   PENDING: '待确认',
   PENDING_APPROVAL: '待生效',
+  APPROVAL_REJECTED: '审批驳回',
+  APPROVAL_WITHDRAWN: '审批已撤回',
   RECEIVED: '已到货',
   REJECTED: '已退回',
   RELEASED: '已释放',
@@ -231,10 +233,13 @@ export const statusLabels: Record<string, string> = {
   CONFIRM_RECEIPT: '财务确认到账',
   CANCEL_RECEIPT: '撤销登记',
   REVERSE_RECEIPT: '退款 / 回款冲销',
+  REQUEST_REFUND: '申请退款',
+  WITHDRAW_REFUND_APPROVAL: '撤回退款审批',
   REFRESH_RECEIPT_FX: '补齐回款汇率',
   CREATE_INVOICE: '登记发票',
   SUPPLEMENT_INVOICE: '补录发票号',
   VOID_INVOICE: '作废发票',
+  WITHDRAW_INVOICE_APPROVAL: '撤回开票审批',
   BIND_ALLOCATION: '回款发票金额绑定',
   UNBIND_ALLOCATION: '解除金额绑定',
   CREATE_COST: '登记成本',
@@ -256,8 +261,15 @@ export function receiptStatusLabel(
   value: unknown,
   approvalStage?: unknown,
 ): string {
-  if (value === 'PENDING' && approvalStage === 'DINGTALK') return '审批中';
+  if (
+    value === 'PENDING_APPROVAL' ||
+    (value === 'PENDING' && approvalStage === 'DINGTALK')
+  )
+    return '审批中';
   return value === 'CANCELLED' ? '已撤销' : label(value);
+}
+export function invoiceStatusLabel(value: unknown): string {
+  return value === 'PENDING_APPROVAL' ? '审批中' : label(value);
 }
 export function rows(value: unknown): BusinessRecord[] {
   return Array.isArray(value) ? (value as BusinessRecord[]) : [];
@@ -724,7 +736,7 @@ function domesticInvoiceAction(
     action: 'CREATE_INVOICE',
     title: '新建开票记录',
     description:
-      '按客户开票信息登记本次开票；发票号和发票凭证可先不填，开出后用「补录发票号」补上。购方开票信息随记录保存。',
+      '按客户开票信息登记本次开票。命中审批规则时，审批通过后记录生效，再用「补录发票号」补齐发票号和凭证。',
     buyerCustomerId: contract.customerId,
     fields: [
       source,
@@ -843,11 +855,10 @@ export function financeActions(
     'amount',
     'id',
   ]);
-  const invoiceOptions = options(ledger.invoices ?? [], [
-    'invoiceNumber',
-    'amount',
-    'id',
-  ]);
+  const invoiceOptions = options(
+    (ledger.invoices ?? []).filter((invoice) => invoice.status === 'VALID'),
+    ['invoiceNumber', 'amount', 'id'],
+  );
   const source = field('sourceKey', '业务来源唯一编号', undefined, {
     hint: '使用实际凭证 / 业务事件编号；同一来源不能重复入账。',
   });
@@ -981,13 +992,48 @@ export function financeActions(
         reason,
       ],
     },
+    REQUEST_REFUND: {
+      action: 'REQUEST_REFUND',
+      title: '申请退款',
+      description:
+        '选择已确认回款，填写退款金额和原因。命中审批规则时，审批通过后更新回款和退款记录。',
+      fields: [
+        source,
+        selectField('receiptId', '原回款记录', receiptOptions),
+        amount,
+        field('postingDate', '退款日期', 'date', {
+          default: dayjs().format('YYYY-MM-DD'),
+          required: false,
+        }),
+        reason,
+      ],
+    },
+    WITHDRAW_REFUND_APPROVAL: {
+      action: 'WITHDRAW_REFUND_APPROVAL',
+      title: '撤回退款审批',
+      description: '撤回后终止本次审批，保留退款申请及审批记录。',
+      submitLabel: '确认撤回',
+      fields: [
+        selectField(
+          'refundId',
+          '审批中的退款记录',
+          options(
+            (ledger.receipts ?? []).filter(
+              (receipt) => receipt.canWithdrawApproval === true,
+            ),
+            ['cashMovementDate', 'amount', 'id'],
+          ),
+        ),
+        reason,
+      ],
+    },
     CREATE_INVOICE: rmbOnly
       ? domesticInvoiceAction(contract, invoiceOptions, source, amount)
       : {
           action: 'CREATE_INVOICE',
           title: '登记真实发票',
           description:
-            '仅记录已开具的凭证，不直接开税务发票。形式发票与正式开票分开统计。',
+            '登记已开具的凭证。命中审批规则时，审批通过后记录生效。形式发票与正式开票分开统计。',
           buyerCustomerId:
             salesChannelOf(contract.businessType) === 'DOMESTIC'
               ? contract.customerId
@@ -1044,6 +1090,27 @@ export function financeActions(
       description:
         '依据真实作废结果更新台账，已有绑定时需先解除，保留原发票记录。',
       fields: [selectField('invoiceId', '原发票', invoiceOptions), reason],
+    },
+    WITHDRAW_INVOICE_APPROVAL: {
+      action: 'WITHDRAW_INVOICE_APPROVAL',
+      title: '撤回开票审批',
+      description: '撤回后终止本次审批，保留原开票记录和审批轨迹。',
+      submitLabel: '确认撤回',
+      fields: [
+        selectField(
+          'invoiceId',
+          '审批中的开票记录',
+          options(
+            (ledger.invoices ?? []).filter(
+              (invoice) =>
+                invoice.status === 'PENDING_APPROVAL' &&
+                invoice.canWithdrawApproval === true,
+            ),
+            ['invoiceNumber', 'content', 'amount', 'id'],
+          ),
+        ),
+        reason,
+      ],
     },
     BIND_ALLOCATION: {
       action: 'BIND_ALLOCATION',

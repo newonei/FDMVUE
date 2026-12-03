@@ -66,7 +66,14 @@ import AiReviewStatus from '#/views/fdmaicheck/components/AiReviewStatus.vue';
 import { useAiReviewStatuses } from '#/views/fdmaicheck/components/useAiReviewStatuses';
 
 import { productCategoryLabel } from '../contract-categories';
-import { errorText, label, money, receiptStatusLabel, rows } from '../data';
+import {
+  errorText,
+  invoiceStatusLabel,
+  label,
+  money,
+  receiptStatusLabel,
+  rows,
+} from '../data';
 import { formatTemporalField } from '../date-display';
 import { departmentLabel, personLabel, personName } from '../directory';
 import { documentLabel } from '../document-label';
@@ -79,7 +86,7 @@ import DocumentAction from '../documents/DocumentAction.vue';
 import ImportedContractCompletion from '../documents/ImportedContractCompletion.vue';
 import { nativeMoney } from '../documents/migration-display';
 import MigrationSource from '../documents/MigrationSource.vue';
-import { documentDefinitions } from '../documents/model';
+import { documentDefinitions, receiptKind } from '../documents/model';
 import { entityTarget } from '../documents/navigation';
 import RecordDetail from '../documents/RecordDetail.vue';
 import RelatedLink from '../documents/RelatedLink.vue';
@@ -525,7 +532,11 @@ const purchaseRows = computed(() => {
   };
 });
 const shipmentRows = computed(() => rows(props.contract?.shipments));
-const receiptRows = computed(() => rows(props.contract?.finance?.receipts));
+const receiptRows = computed(() =>
+  rows(props.contract?.finance?.receipts).filter(
+    (row) => !row.refundSourceOnly,
+  ),
+);
 const invoiceRows = computed(() => rows(props.contract?.finance?.invoices));
 const { statusFor } = useAiReviewStatuses(() => {
   if (!props.open || !props.contract) return [];
@@ -1819,6 +1830,18 @@ async function download(file: { id: string; name: string }) {
                     >{{ entry.title }}</Button>
                 </span>
                 <Button
+                  v-if="allowed('REQUEST_REFUND')"
+                  :disabled="Boolean(quickActionReason('REQUEST_REFUND'))"
+                  @click="
+                    openQuickDocument({
+                      action: 'REQUEST_REFUND',
+                      kind: 'refunds',
+                    })
+                  "
+                >
+                  申请退款
+                </Button>
+                <Button
                   :disabled="childOpen || ended"
                   @click="reimbursementOpen = true"
                 >
@@ -1827,10 +1850,21 @@ async function download(file: { id: string; name: string }) {
               </div>
               <h4>回款</h4>
               <div v-if="receiptRows.length" class="mini-table">
-                <div
+                <button
                   v-for="receipt in receiptRows"
                   :key="receipt.id"
-                  class="mini-row"
+                  type="button"
+                  class="mini-row mini-link"
+                  :disabled="childOpen"
+                  @click="
+                    startWork({
+                      kind:
+                        receiptKind(receipt) === 'PAYMENT'
+                          ? 'receipts'
+                          : 'refunds',
+                      recordId: receipt.id,
+                    })
+                  "
                 >
                   <span class="strong">{{ receipt.receivedAt ?? '日期未填' }} ·
                     {{ label(receipt.kind) }}</span>
@@ -1864,15 +1898,19 @@ async function download(file: { id: string; name: string }) {
                         statusFor(receiptAiReviewType(receipt), receipt.id)
                       "
                   /></span>
-                </div>
+                </button>
               </div>
               <p v-else class="muted">还没有登记回款</p>
               <h4>发票</h4>
               <div v-if="invoiceRows.length" class="mini-table">
-                <div
+                <button
                   v-for="invoice in invoiceRows"
                   :key="invoice.id"
-                  class="mini-row"
+                  type="button"
+                  class="mini-row mini-link"
+                  :disabled="childOpen"
+                  title="打开开票记录"
+                  @click="startWork({ kind: 'invoices', recordId: invoice.id })"
                 >
                   <span class="strong">{{ invoice.invoiceNumber || '发票号未填' }} ·
                     {{ label(invoice.type) }}</span>
@@ -1881,11 +1919,11 @@ async function download(file: { id: string; name: string }) {
                   }}</span>
                   <span>{{ invoice.issuerName ?? '' }}
                     {{ invoice.issuedAt ?? '' }}
-                    {{ label(invoice.status) }}
+                    {{ invoiceStatusLabel(invoice.status) }}
                     <AiReviewStatus
                       :status="statusFor('SALES_INVOICE', invoice.id)"
                   /></span>
-                </div>
+                </button>
               </div>
               <p v-else class="muted">还没有开票</p>
               <div class="all-links">

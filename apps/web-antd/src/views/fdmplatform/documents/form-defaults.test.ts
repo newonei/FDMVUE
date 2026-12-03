@@ -9,10 +9,11 @@ import {
   availableOptions,
   documentActionDefinition,
   documentActionUnavailableReason,
+  documentRecords,
   invoiceAvailable,
   receiptAvailable,
-  receiptSettlement,
   receiptRefundable,
+  receiptSettlement,
 } from './model';
 const fields: Field[] = [
   {
@@ -228,6 +229,30 @@ describe('cross-currency receipts', () => {
     const receipt = { id: 'x', currency: 'EUR', amount: '10' };
     expect(receiptRefundable(usd, receipt)).toBe('0');
   });
+  it('uses the authorized refundable amount for a limited cross-currency receipt', () => {
+    const receipt = {
+      id: 'projected-receipt',
+      currency: 'CNY',
+      amount: '710',
+      kind: 'PAYMENT',
+      status: 'CONFIRMED',
+      refundableAmount: '320',
+      refundSourceOnly: true,
+    };
+    const target = { ...usd, items: [], finance: { receipts: [receipt] } };
+    const definition = documentActionDefinition(
+      target,
+      'refunds',
+      'REQUEST_REFUND',
+      [],
+      [],
+    );
+    const source = definition.fields.find((field) => field.key === 'receiptId');
+    expect(source?.options).toMatchObject([
+      { value: receipt.id, fill: { amount: '320' } },
+    ]);
+    expect(documentRecords(target, 'receipts')).toEqual([]);
+  });
 });
 describe('remaining quantities and monetary balances', () => {
   it('computes exact usable receipt and invoice amounts including reverse records', () => {
@@ -253,6 +278,44 @@ describe('remaining quantities and monetary balances', () => {
       'a',
       'undo',
     ]);
+  });
+  it('reserves pending refunds without adding them to confirmed refund totals', () => {
+    const original = contract.finance!.receipts![0]!;
+    const reversal = contract.finance!.receipts![1]!;
+    const withApprovals = {
+      ...contract,
+      finance: {
+        ...contract.finance,
+        receipts: [
+          original,
+          reversal,
+          {
+            ...reversal,
+            id: 'pending',
+            amount: '-0.07',
+            status: 'PENDING_APPROVAL',
+          },
+          {
+            ...reversal,
+            id: 'rejected',
+            amount: '-0.03',
+            status: 'APPROVAL_REJECTED',
+          },
+          {
+            ...reversal,
+            id: 'withdrawn',
+            amount: '-0.02',
+            status: 'APPROVAL_WITHDRAWN',
+          },
+        ],
+      },
+    };
+    expect(receiptSettlement(withApprovals, original)).toMatchObject({
+      allocated: '0.05',
+      available: '0.08',
+      refunded: '0.1',
+    });
+    expect(receiptRefundable(withApprovals, original)).toBe('0.08');
   });
   it('offers only eligible invoices and defaults the smaller available balance', () => {
     const definition = documentActionDefinition(

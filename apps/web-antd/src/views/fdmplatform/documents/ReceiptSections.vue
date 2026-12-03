@@ -6,7 +6,7 @@ import { computed, ref } from 'vue';
 import { Descriptions, Switch, Table } from 'ant-design-vue';
 
 import { attachmentTime } from '../components/attachment-preview';
-import { label, money } from '../data';
+import { label, money, receiptStatusLabel } from '../data';
 import { personLabel } from '../directory';
 import { rateText } from '../finance/exchange-rates/model';
 import { salesChannelOf } from '../sales-channel';
@@ -137,7 +137,7 @@ const refundRows = computed(() =>
     id: entry.id,
     kind: label(entry.kind),
     amount: money(entry.amount, String(entry.currency ?? currency.value)),
-    status: label(entry.status),
+    status: receiptStatusLabel(entry.status),
     reason: label(entry.reason),
     time: attachmentTime(entry.createdAt as string | undefined),
   })),

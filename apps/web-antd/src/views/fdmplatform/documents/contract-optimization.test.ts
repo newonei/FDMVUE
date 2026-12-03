@@ -2,8 +2,9 @@ import type { Contract } from '#/api/fdmplatform';
 
 import { describe, expect, it } from 'vitest';
 
-import { contractActions, financeActions } from '../data';
-import { documentActionDefinition } from './model';
+import { contractActions, financeActions, invoiceStatusLabel } from '../data';
+import { documentActionDefinition, documentStatuses } from './model';
+import { relatedCreations } from './related-creation';
 
 const contract = {
   id: 'contract-1',
@@ -53,6 +54,62 @@ function financeAction(
 }
 
 describe('contract optimization form defaults', () => {
+  it('allows pending invoice withdrawal per invoice and only exposes allocation after approval', () => {
+    const pending = {
+      id: 'invoice-1',
+      status: 'PENDING_APPROVAL',
+      canWithdrawApproval: true,
+    };
+    const another = { ...pending, id: 'invoice-2', canWithdrawApproval: false };
+    const valid = { id: 'valid-invoice', status: 'VALID' };
+    const target: Contract = {
+      ...contract,
+      finance: { invoices: [pending, another, valid] },
+    };
+    const withdraw = documentActionDefinition(
+      target,
+      'invoices',
+      'WITHDRAW_INVOICE_APPROVAL',
+      [],
+      [],
+      pending,
+    );
+    const invoiceField = withdraw.fields.find(
+      (field) => field.key === 'invoiceId',
+    );
+    expect(invoiceField?.options?.map((option) => option.value)).toEqual([
+      pending.id,
+    ]);
+    expect(withdraw.initialValues?.invoiceId).toBe(pending.id);
+    expect(() =>
+      documentActionDefinition(
+        target,
+        'invoices',
+        'WITHDRAW_INVOICE_APPROVAL',
+        [],
+        [],
+        another,
+      ),
+    ).toThrow('当前开票记录无法撤回审批');
+    expect(() =>
+      documentActionDefinition(
+        target,
+        'invoices',
+        'VOID_INVOICE',
+        [],
+        [],
+        pending,
+      ),
+    ).toThrow('发票生效后才能补录或作废');
+    expect(relatedCreations('invoices', pending)).toEqual([]);
+    expect(relatedCreations('invoices', valid)[0]?.action).toBe(
+      'BIND_ALLOCATION',
+    );
+    expect(
+      documentStatuses('invoices').map((status) => invoiceStatusLabel(status)),
+    ).toEqual(['审批中', '有效', '审批驳回', '审批已撤回', '已作废']);
+  });
+
   it('binds the original request ID for withdrawal and resubmission', () => {
     const request = {
       id: 'request-1',

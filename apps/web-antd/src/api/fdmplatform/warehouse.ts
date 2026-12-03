@@ -1,8 +1,53 @@
+import type {
+  ApprovalCustomization,
+  DocumentApprovalPreview,
+} from './document-approval';
 import type { Decimal, PageResult } from './index';
 
 import { requestClient } from '#/api/request';
 
 const base = '/fdmplatform/v1/warehouse';
+
+export type WarehouseApprovalDocType = 'STOCK_IN' | 'STOCK_OUT';
+
+export interface WarehouseApprovalRequest {
+  id: string;
+  status: 'PENDING_APPROVAL' | 'POSTED' | 'REJECTED' | 'WITHDRAWN';
+  approvalPending: boolean;
+  approvalRefs: { docType: WarehouseApprovalDocType; id: string }[];
+  approvalRemark?: string;
+  canWithdraw?: boolean;
+  code?: string;
+  date?: string;
+  postedDocumentId?: string;
+  summary?: string;
+  title: string;
+  warehouseName?: string;
+}
+
+export function isWarehouseApprovalRequest<T extends StockIn | StockOut>(
+  result: T | WarehouseApprovalRequest,
+): result is WarehouseApprovalRequest {
+  return 'approvalRefs' in result;
+}
+
+export function previewWarehouseApproval(
+  operation: 'other-ins' | 'other-outs' | 'stock-ins' | 'stock-outs',
+  data: OtherInCreate | OtherOutCreate | StockInCreate | StockOutCreate,
+  docType?: WarehouseApprovalDocType,
+) {
+  return requestClient.post<DocumentApprovalPreview | null>(
+    `${base}/${operation}/approval-preview`,
+    data,
+    { params: { docType } },
+  );
+}
+
+export function withdrawWarehouseApprovalRequest(id: string) {
+  return requestClient.post<WarehouseApprovalRequest>(
+    `${base}/approval-requests/${encodeURIComponent(id)}/withdraw`,
+  );
+}
 
 export interface StockProduct {
   skuId?: string;
@@ -92,6 +137,7 @@ export type StockInKind =
 
 export interface OtherInCreate {
   idempotencyKey: string;
+  approvalCustomization?: ApprovalCustomization;
   warehouseId: string;
   receivedDate?: string;
   source: string;
@@ -235,6 +281,8 @@ export interface OutboundItem {
 
 export interface StockInCreate {
   idempotencyKey: string;
+  approvalCustomization?: ApprovalCustomization;
+  outboundApprovalCustomization?: ApprovalCustomization;
   contractId: string;
   orderId: string;
   warehouseId: string;
@@ -253,6 +301,7 @@ export interface StockInCreate {
 
 export interface StockOutCreate {
   idempotencyKey: string;
+  approvalCustomization?: ApprovalCustomization;
   contractId: string;
   warehouseId: string;
   shippedDate?: string;
@@ -301,6 +350,7 @@ export function getProductionOrderOutboundCandidates(warehouseId: string) {
 
 export interface OtherOutCreate {
   idempotencyKey: string;
+  approvalCustomization?: ApprovalCustomization;
   warehouseId: string;
   shippedDate?: string;
   /** 去向：电商仓、平台仓、样品、报废等 */
@@ -447,10 +497,16 @@ export function getStockIn(id: string) {
   );
 }
 export function createOtherIn(data: OtherInCreate) {
-  return requestClient.post<StockIn>(`${base}/other-ins`, data);
+  return requestClient.post<StockIn | WarehouseApprovalRequest>(
+    `${base}/other-ins`,
+    data,
+  );
 }
 export function createStockIn(data: StockInCreate) {
-  return requestClient.post<StockIn>(`${base}/stock-ins`, data);
+  return requestClient.post<StockIn | WarehouseApprovalRequest>(
+    `${base}/stock-ins`,
+    data,
+  );
 }
 /** kind：SALES 销售出库（含直发）/ OTHER 其它出库 / PRODUCTION_ISSUE 生产领料 / PRODUCTION_REVERSAL 生产冲回；不填全部 */
 export function getStockOuts(
@@ -466,10 +522,16 @@ export function getStockOut(id: string) {
   );
 }
 export function createStockOut(data: StockOutCreate) {
-  return requestClient.post<StockOut>(`${base}/stock-outs`, data);
+  return requestClient.post<StockOut | WarehouseApprovalRequest>(
+    `${base}/stock-outs`,
+    data,
+  );
 }
 export function createOtherOut(data: OtherOutCreate) {
-  return requestClient.post<StockOut>(`${base}/other-outs`, data);
+  return requestClient.post<StockOut | WarehouseApprovalRequest>(
+    `${base}/other-outs`,
+    data,
+  );
 }
 export function getInventoryWarehouses() {
   return requestClient.get<InventoryWarehouse[]>(`${base}/warehouses`);

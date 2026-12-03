@@ -27,7 +27,12 @@ import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 import AiReviewStatus from '#/views/fdmaicheck/components/AiReviewStatus.vue';
 import { useAiReviewStatuses } from '#/views/fdmaicheck/components/useAiReviewStatuses';
 
-import { errorText, label, receiptStatusLabel } from '../data';
+import {
+  errorText,
+  invoiceStatusLabel,
+  label,
+  receiptStatusLabel,
+} from '../data';
 import { contractLabel, documentRowLabel } from '../document-label';
 import {
   contractRecordAiCheckTypes,
@@ -319,8 +324,10 @@ function cell(row: DocumentRow, key: string) {
     )
       return '—';
   }
-  if (currentKind.value === 'receipts' && key === 'status')
+  if (['receipts', 'refunds'].includes(currentKind.value) && key === 'status')
     return receiptStatusLabel(row.record.status);
+  if (currentKind.value === 'invoices' && key === 'status')
+    return invoiceStatusLabel(row.record.status);
   if (key === 'allocationType') return allocationKind(row.record);
   return (
     migrationCell(row.record, key) ??

@@ -265,7 +265,11 @@ onMounted(load);
         <Card v-if="activeConfig" :title="activeConfig.name" size="small">
           <template #extra>
             <Space v-if="activeConfig.supportsRuntime !== false">
-              <span>走钉钉审批</span>
+              <span>{{
+                activeConfig.docType === 'SHIPMENT_NOTE'
+                  ? '发送钉钉抄送'
+                  : '走钉钉审批'
+              }}</span>
               <Switch
                 v-model:checked="activeConfig.enabled"
                 :disabled="!canEdit"
@@ -275,6 +279,15 @@ onMounted(load);
           </template>
 
           <div class="config-content">
+            <Alert
+              v-if="
+                activeConfig.docType === 'SHIPMENT_NOTE' &&
+                activeConfig.supportsRuntime !== false
+              "
+              type="info"
+              show-icon
+              message="发货规则只配置抄送。发货登记完成后，系统向收件人发送钉钉通知。"
+            />
             <Alert
               v-if="activeConfig.supportsRuntime === false"
               message="该单据尚未接入运行。可保存和核对配置草稿。"
@@ -292,7 +305,10 @@ onMounted(load);
                 style="width: 170px"
                 @update:value="activeConfig.minAmount = $event"
               />
-              <span class="muted">
+              <span
+                v-if="activeConfig.docType !== 'SHIPMENT_NOTE'"
+                class="muted"
+              >
                 钉钉模板 {{ activeConfig.processCode ?? '保存启用时创建' }}
               </span>
               <Button
@@ -367,6 +383,7 @@ onMounted(load);
                   </template>
                   <ApprovalRuleEditor
                     :editable="canEdit"
+                    :reimbursement="activeConfig.docType === 'REIMBURSEMENT'"
                     :supports-runtime="activeConfig.supportsRuntime !== false"
                     :rule="rule"
                     :department-options="departmentOptions"

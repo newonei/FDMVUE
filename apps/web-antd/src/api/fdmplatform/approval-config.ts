@@ -23,6 +23,7 @@ export interface ApprovalCondition {
 
 export interface ApprovalRule {
   allowChange?: boolean;
+  allowCrossGroupParticipants?: boolean;
   conditions: ApprovalCondition[];
   dedupMode?: string;
   departmentIds: number[];

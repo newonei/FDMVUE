@@ -42,9 +42,28 @@ const financeType = computed(() => {
   return type === 'PAYMENT' || type === 'REIMBURSEMENT' ? type : undefined;
 });
 const receipt = computed(() => props.target.docType === 'CUSTOMER_RECEIPT');
+const refund = computed(() => props.target.docType === 'CUSTOMER_REFUND');
+const invoice = computed(() => props.target.docType === 'SALES_INVOICE');
+const recordKind = computed(() => {
+  if (receipt.value) return 'receipts';
+  if (refund.value) return 'refunds';
+  return undefined;
+});
+const warehouse = computed(() => {
+  if (props.target.docType === 'STOCK_IN') return '入库原单';
+  if (props.target.docType === 'STOCK_OUT') return '出库原单';
+  return undefined;
+});
 const purchaseRequest = computed(
   () => props.target.docType === 'PURCHASE_REQUEST',
 );
+const drawerTitle = computed(() => {
+  if (purchaseRequest.value) return '采购申请原单';
+  if (receipt.value) return '回款原单';
+  if (refund.value) return '退款原单';
+  if (invoice.value) return '开票原单';
+  return warehouse.value ?? '合同订单';
+});
 const order = computed(() => ({
   contractId: props.target.contractId || 'standalone',
   orderId: props.target.id,
@@ -52,7 +71,7 @@ const order = computed(() => ({
 
 const contract = shallowRef<Contract>();
 const directory = shallowRef<Directory>();
-const receiptRow = shallowRef<DocumentRow>();
+const contractRow = shallowRef<DocumentRow>();
 const loading = ref(false);
 const loadError = ref('');
 let sequence = 0;
@@ -60,8 +79,8 @@ let sequence = 0;
 async function loadContract() {
   const run = ++sequence;
   const { contractId, id } = props.target;
-  const isReceipt = receipt.value;
-  const sourceId = isReceipt ? contractId : id;
+  const kind = recordKind.value;
+  const sourceId = kind ? contractId : id;
   loading.value = true;
   loadError.value = '';
   try {
@@ -69,9 +88,9 @@ async function loadContract() {
     const value = await getContract(sourceId);
     if (run !== sequence) return;
     if (value.id !== sourceId) throw new Error('来源合同与审批记录不匹配');
-    if (isReceipt) receiptRow.value = resolveDocumentRow(value, 'receipts', id);
+    if (kind) contractRow.value = resolveDocumentRow(value, kind, id);
     contract.value = value;
-    if (!isReceipt && !directory.value) {
+    if (!kind && !directory.value) {
       void getDirectory(0)
         .then((value) => {
           if (run === sequence) directory.value = value;
@@ -94,7 +113,12 @@ function contractUpdated(value: Contract) {
 watch(
   () => props.target.approvalId,
   () => {
-    if (receipt.value || props.target.docType === 'SALES_CONTRACT') {
+    sequence++;
+    contract.value = undefined;
+    contractRow.value = undefined;
+    loading.value = false;
+    loadError.value = '';
+    if (recordKind.value || props.target.docType === 'SALES_CONTRACT') {
       void loadContract();
     }
   },
@@ -119,16 +143,16 @@ onBeforeUnmount(() => sequence++);
     @updated="emit('updated')"
   />
   <RecordDetail
-    v-else-if="receiptRow && contract"
+    v-else-if="recordKind && contractRow && contract"
     :initial-contract="contract"
-    :row="receiptRow"
-    kind="receipts"
+    :row="contractRow"
+    :kind="recordKind"
     open
     @close="emit('close')"
     @updated="emit('updated')"
   />
   <ContractDetail
-    v-else-if="contract && !loadError"
+    v-else-if="contract && !recordKind && !loadError"
     :contract="contract"
     :directory="directory"
     :loading="loading"
@@ -143,9 +167,7 @@ onBeforeUnmount(() => sequence++);
   />
   <FdmResizableDrawer
     v-else
-    :title="
-      purchaseRequest ? '采购申请原单' : receipt ? '回款原单' : '合同订单'
-    "
+    :title="drawerTitle"
     open
     resize-key="approval-original"
     width="min(820px, 100vw)"
@@ -156,8 +178,9 @@ onBeforeUnmount(() => sequence++);
     </template>
     <div v-if="loading" role="status"><Spin size="small" /> 正在读取原单</div>
     <OriginalDocumentPreview
-      v-else-if="receipt || purchaseRequest"
+      v-else-if="receipt || refund || purchaseRequest || invoice || warehouse"
       :target="target"
+      @updated="emit('updated')"
     />
     <Alert
       v-else-if="loadError"

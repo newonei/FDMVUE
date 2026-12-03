@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { OutRow } from './model';
 
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type {
   InventoryWarehouse,
   ProductionOrderOutboundCandidate,
@@ -14,6 +15,7 @@ import {
   Button,
   Input,
   InputNumber,
+  message,
   Modal,
   Select,
 } from 'ant-design-vue';
@@ -24,8 +26,11 @@ import {
   getInventoryWarehouses,
   getOutboundItems,
   getProductionOrderOutboundCandidates,
+  isWarehouseApprovalRequest,
+  previewWarehouseApproval,
 } from '#/api/fdmplatform/warehouse';
 
+import DocumentApprovalCustomizationControl from '../../components/DocumentApprovalCustomizationControl.vue';
 import { errorText } from '../../data';
 import { contractLabel } from '../../document-label';
 import {
@@ -52,6 +57,7 @@ const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
 const submitted = ref(false);
+const approvalCustomization = ref<ApprovalCustomization>();
 let idempotencyKey = '';
 const form = ref({
   warehouseId: undefined as string | undefined,
@@ -104,6 +110,7 @@ watch(
   async (open) => {
     if (!open) return;
     idempotencyKey = crypto.randomUUID();
+    approvalCustomization.value = undefined;
     submitted.value = false;
     error.value = '';
     picked.value = undefined;
@@ -120,24 +127,36 @@ watch(
 );
 watch([picked, () => form.value.warehouseId], loadItems);
 
-async function save() {
-  submitted.value = true;
+const stockOutRequest = computed(() => {
   if (
     !contractId.value ||
     errors.value.sheet ||
     Object.keys(errors.value.lines).length > 0
   )
-    return;
+    return undefined;
+  return stockOutPayload(form.value, rows.value, {
+    contractId: contractId.value,
+    idempotencyKey,
+  });
+});
+
+async function save() {
+  submitted.value = true;
+  const request = stockOutRequest.value;
+  if (!request) return;
   saving.value = true;
   error.value = '';
   try {
-    const result = await createStockOut(
-      stockOutPayload(form.value, rows.value, {
-        contractId: contractId.value,
-        idempotencyKey,
-      }),
-    );
-    emit('saved', result);
+    const result = await createStockOut({
+      ...request,
+      approvalCustomization: approvalCustomization.value,
+    });
+    if (isWarehouseApprovalRequest(result)) {
+      message.success('出库审批单已保存，可在「我的审批」查看');
+      emit('close');
+    } else {
+      emit('saved', result);
+    }
   } catch (error_) {
     error.value = errorText(error_);
   } finally {
@@ -265,6 +284,16 @@ async function save() {
       </div>
     </div>
     <template #footer>
+      <DocumentApprovalCustomizationControl
+        v-if="stockOutRequest"
+        v-model="approvalCustomization"
+        :disabled="saving"
+        :preview="
+          () =>
+            stockOutRequest &&
+            previewWarehouseApproval('stock-outs', stockOutRequest)
+        "
+      />
       <span class="stock-footer-count">将出库 {{ count }} 行</span>
       <Button @click="emit('close')">取消</Button>
       <Button

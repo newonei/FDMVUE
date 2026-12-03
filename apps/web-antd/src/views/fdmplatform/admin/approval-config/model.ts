@@ -177,9 +177,19 @@ export function moveNode(nodes: ApprovalNode[], index: number, offset: number) {
 
 export function configError(configs: ApprovalConfig[]) {
   for (const config of configs) {
+    const copyOnly = ['SHIPMENT_NOTE', 'STOCK_OUT'].includes(config.docType);
+    const shipment = config.docType === 'SHIPMENT_NOTE';
+    if (
+      config.enabled &&
+      shipment &&
+      config.nodes.some((node) => node.kind !== 'CC')
+    ) {
+      return `${config.name}流程只支持抄送`;
+    }
     if (
       config.enabled &&
       !config.nodes.some((node) => node.kind !== 'CC') &&
+      !(copyOnly && config.nodes.length > 0) &&
       !config.rules?.some((rule) => rule.enabled)
     )
       return `启用${config.name}审批前请至少配置一个审批节点`;
@@ -209,7 +219,9 @@ export function configError(configs: ApprovalConfig[]) {
         return `${config.name}已启用规则的优先级不能重复`;
       priorities.add(rule.priority);
       if (rule.importIssues?.length) return `${where}请先处理导入差异`;
-      if (!rule.nodes.some((node) => node.kind !== 'CC'))
+      const review = rule.nodes.some((node) => node.kind !== 'CC');
+      if (shipment && review) return `${where}只支持抄送`;
+      if (!review && !(copyOnly && rule.nodes.length > 0))
         return `${where}请至少配置一个审批节点`;
       const error = nodeError(rule.nodes, where);
       if (error) return error;

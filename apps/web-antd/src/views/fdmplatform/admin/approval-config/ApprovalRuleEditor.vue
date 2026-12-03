@@ -24,6 +24,7 @@ type Option = { label: string; value: number };
 defineProps<{
   departmentOptions: Option[];
   editable: boolean;
+  reimbursement?: boolean;
   roleOptions: Option[];
   supportsRuntime: boolean;
   userOptions: Option[];
@@ -100,6 +101,15 @@ function changeOperator(condition: ApprovalCondition, operator: string) {
       </template>
     </Alert>
     <Form layout="vertical">
+      <Form.Item v-if="reimbursement" label="允许指定的跨组人员逐单查看">
+        <Space>
+          <Switch
+            v-model:checked="rule.allowCrossGroupParticipants"
+            :disabled="!editable"
+          />
+          <span>指定审批人可查看该单，抄送人可在通过后查看。报销列表按部门隔离。</span>
+        </Space>
+      </Form.Item>
       <div class="rule-fields">
         <Form.Item label="规则名称">
           <Input v-model:value="rule.name" :disabled="!editable" />

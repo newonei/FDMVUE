@@ -125,7 +125,7 @@ describe('receipt cancellation', () => {
       expect(relatedCreations('receipts', record)).toEqual([]);
     expect(
       relatedCreations('receipts', confirmed).map((entry) => entry.action),
-    ).toEqual(['BIND_ALLOCATION', 'REVERSE_RECEIPT']);
+    ).toEqual(['BIND_ALLOCATION', 'REVERSE_RECEIPT', 'REQUEST_REFUND']);
     const repair = documentActionDefinition(
       contract,
       'receipts',

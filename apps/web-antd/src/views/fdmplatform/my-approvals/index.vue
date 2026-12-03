@@ -35,7 +35,10 @@ import { Alert, Button, Input, Select, Table, Tag } from 'ant-design-vue';
 
 import {
   getDocumentApproval,
+  getInvoiceApprovalDocument,
   getPurchaseRequestApprovalDocument,
+  getRefundApprovalDocument,
+  getWarehouseApprovalDocument,
 } from '#/api/fdmplatform/document-approval';
 import { getMyApprovals } from '#/api/fdmplatform/my-approvals';
 import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
@@ -57,11 +60,15 @@ const scopes = [
 
 const types: Record<ApprovalDocType, { icon: Component; label: string }> = {
   SALES_CONTRACT: { icon: BookOpenText, label: '合同订单' },
+  SALES_INVOICE: { icon: InspectionPanel, label: '开票记录' },
+  STOCK_IN: { icon: Inbox, label: '入库单' },
+  STOCK_OUT: { icon: ListOrdered, label: '出库单' },
   PURCHASE_ORDER: { icon: ListOrdered, label: '采购单' },
   PURCHASE_REQUEST: { icon: ListOrdered, label: '采购申请单' },
   REIMBURSEMENT: { icon: InspectionPanel, label: '费用报销' },
   PAYMENT: { icon: SvgWalletIcon, label: '采购付款' },
   CUSTOMER_RECEIPT: { icon: SvgWalletIcon, label: '回款记录' },
+  CUSTOMER_REFUND: { icon: SvgWalletIcon, label: '客户退款' },
 };
 const docTypes = Object.keys(types) as ApprovalDocType[];
 
@@ -123,12 +130,30 @@ const approvalPanel = ref<InstanceType<typeof DocumentApprovalPanel>>();
 const continuationIndex = ref<number>();
 let sequence = 0;
 let linkSequence = 0;
-const linkedApprovalId = computed(() =>
-  route.query?.docType === 'PURCHASE_REQUEST' &&
-  typeof route.query.approvalId === 'string'
-    ? route.query.approvalId
-    : undefined,
-);
+interface LinkedApproval {
+  approvalId: string;
+  docType: Extract<
+    ApprovalDocType,
+    | 'CUSTOMER_REFUND'
+    | 'PURCHASE_REQUEST'
+    | 'SALES_INVOICE'
+    | 'STOCK_IN'
+    | 'STOCK_OUT'
+  >;
+}
+const linkedApproval = computed<LinkedApproval | undefined>(() => {
+  const { approvalId, docType } = route.query ?? {};
+  if (
+    typeof approvalId === 'string' &&
+    (docType === 'PURCHASE_REQUEST' ||
+      docType === 'CUSTOMER_REFUND' ||
+      docType === 'SALES_INVOICE' ||
+      docType === 'STOCK_IN' ||
+      docType === 'STOCK_OUT')
+  )
+    return { approvalId, docType };
+  return undefined;
+});
 
 const activeScope = computed(() =>
   scopes.find((tab) => tab.key === scope.value)!,
@@ -255,7 +280,7 @@ function closeDetail() {
   selected.value = undefined;
   showOriginal.value = false;
   continuationIndex.value = undefined;
-  if (routeActive.value && linkedApprovalId.value) {
+  if (routeActive.value && linkedApproval.value) {
     const query = { ...route.query };
     delete query.approvalId;
     delete query.docType;
@@ -263,25 +288,70 @@ function closeDetail() {
   }
 }
 
-async function openLinkedApproval(approvalId?: string) {
+async function readLinkedDocument(
+  docType: LinkedApproval['docType'],
+  approvalId: string,
+): Promise<Pick<MyApprovalRow, 'contractId' | 'docNo' | 'id' | 'title'>> {
+  if (docType === 'STOCK_IN' || docType === 'STOCK_OUT') {
+    const document = await getWarehouseApprovalDocument(approvalId);
+    if (document.docType !== docType)
+      throw new Error('仓储审批类型与链接不匹配');
+    return {
+      id: document.id,
+      contractId: document.contractId,
+      docNo: document.code,
+      title: document.title || document.code || types[docType].label,
+    };
+  }
+  if (docType === 'SALES_INVOICE') {
+    const invoice = await getInvoiceApprovalDocument(approvalId);
+    if (!invoice.contractId) throw new Error('开票审批缺少关联合同');
+    return {
+      id: invoice.id,
+      contractId: invoice.contractId,
+      docNo: invoice.docNo,
+      title: invoice.content || invoice.docNo || types[docType].label,
+    };
+  }
+  if (docType === 'CUSTOMER_REFUND') {
+    const refund = await getRefundApprovalDocument(approvalId);
+    if (!refund.contractId) throw new Error('退款审批缺少关联合同');
+    return {
+      id: refund.id,
+      contractId: refund.contractId,
+      docNo: refund.docNo,
+      title: refund.customerName
+        ? `${refund.customerName}退款`
+        : types[docType].label,
+    };
+  }
+  const request = await getPurchaseRequestApprovalDocument(approvalId);
+  if (!request.contractId) throw new Error('采购申请审批记录不完整');
+  return {
+    id: request.id,
+    contractId: request.contractId,
+    docNo: request.docNo,
+    title: request.name || request.docNo || types[docType].label,
+  };
+}
+
+async function openLinkedApproval(link?: LinkedApproval) {
   const run = ++linkSequence;
   linkedApprovalError.value = '';
-  if (!routeActive.value || !approvalId) return;
+  if (!routeActive.value || !link) return;
+  const { approvalId, docType } = link;
   try {
-    const [request, view] = await Promise.all([
-      getPurchaseRequestApprovalDocument(approvalId),
-      getDocumentApproval({ approvalId, docType: 'PURCHASE_REQUEST', id: '' }),
+    const [document, view] = await Promise.all([
+      readLinkedDocument(docType, approvalId),
+      getDocumentApproval({ approvalId, docType, id: '' }),
     ]);
     if (run !== linkSequence || !routeActive.value) return;
-    if (!view || !request.id || !request.contractId)
-      throw new Error('采购申请审批记录不完整');
+    if (!view || !document.id)
+      throw new Error(`${types[docType].label}审批记录不完整`);
     showDetail({
+      ...document,
       approvalId,
-      contractId: request.contractId,
-      docType: 'PURCHASE_REQUEST',
-      id: request.id,
-      docNo: request.docNo,
-      title: request.name || request.docNo || '采购申请单',
+      docType,
       canAction: view.canAction,
       createTime: view.createTime ?? 0,
       currentApproverNames: view.nodes.flatMap((node) =>
@@ -345,9 +415,9 @@ watch(
   { immediate: true },
 );
 watch(
-  [linkedApprovalId, routeActive],
-  ([id]) => {
-    void openLinkedApproval(id);
+  [linkedApproval, routeActive],
+  ([link]) => {
+    void openLinkedApproval(link);
   },
   { immediate: true },
 );

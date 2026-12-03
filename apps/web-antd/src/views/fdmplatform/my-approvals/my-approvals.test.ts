@@ -18,8 +18,11 @@ import MyApprovals from './index.vue';
 
 const mocks = vi.hoisted(() => ({
   contract: vi.fn(),
+  invoice: vi.fn(),
   page: vi.fn(),
   purchaseRequest: vi.fn(),
+  refund: vi.fn(),
+  warehouse: vi.fn(),
   approval: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
@@ -40,7 +43,10 @@ vi.mock('#/api/fdmplatform/my-approvals', () => ({
 }));
 vi.mock('#/api/fdmplatform/document-approval', () => ({
   getDocumentApproval: mocks.approval,
+  getInvoiceApprovalDocument: mocks.invoice,
   getPurchaseRequestApprovalDocument: mocks.purchaseRequest,
+  getRefundApprovalDocument: mocks.refund,
+  getWarehouseApprovalDocument: mocks.warehouse,
 }));
 vi.mock('#/api/fdmaicheck', () => ({
   getAiReviewStatuses: mocks.reviewStatuses,
@@ -296,6 +302,45 @@ async function click(text: string) {
 }
 
 describe('my approvals', () => {
+  it.each([
+    { docType: 'SALES_INVOICE', title: '订单开票', contractId: 'contract-1' },
+    { docType: 'STOCK_IN', title: '采购入库', contractId: undefined },
+    { docType: 'STOCK_OUT', title: '其他出库', contractId: undefined },
+  ])(
+    'opens a linked $docType instance and its original document',
+    async ({ docType, title, contractId }) => {
+      mocks.routeQuery.approvalId = 'approval-1';
+      mocks.routeQuery.docType = docType;
+      mocks.page.mockResolvedValue({ list: [], partial: false, total: 0 });
+      mocks.invoice.mockResolvedValue({
+        contractId,
+        content: title,
+        id: 'doc-1',
+      });
+      mocks.warehouse.mockResolvedValue({ docType, id: 'doc-1', title });
+      mocks.approval.mockResolvedValue({
+        canAction: true,
+        nodes: [],
+        originator: { name: '测试申请人' },
+        state: 'RUNNING',
+        status: 'RUNNING',
+      });
+      mountWorkbench();
+      await vi.waitFor(() =>
+        expect(approvalDialog()?.textContent).toContain(title),
+      );
+      expect(
+        approvalDialog()?.querySelector(`[data-document-type="${docType}"]`)
+          ?.textContent,
+      ).toBe('approval-1');
+      await click('打开原单');
+      expect(
+        root?.querySelector('[data-approval-id="approval-1"]')?.textContent,
+      ).toBe('doc-1');
+      expect(mocks.contract).not.toHaveBeenCalled();
+    },
+  );
+
   it('opens a linked purchase request instance and its read-only source without contract access', async () => {
     mocks.routeQuery.approvalId = 'purchase-approval-1';
     mocks.routeQuery.docType = 'PURCHASE_REQUEST';
@@ -511,6 +556,39 @@ describe('my approvals', () => {
     );
     await click('返回审批');
     expect(approvalDialog()?.textContent).toContain(receipt.approvalId);
+  });
+
+  it('opens the linked refund and its actionable original record when contract access allows', async () => {
+    mocks.routeQuery.approvalId = 'refund-instance';
+    mocks.routeQuery.docType = 'CUSTOMER_REFUND';
+    mocks.page.mockResolvedValue({ list: [], partial: false, total: 0 });
+    mocks.refund.mockResolvedValue({
+      contractId: 'contract-1',
+      customerName: '测试客户',
+      id: 'refund-1',
+    });
+    mocks.approval.mockResolvedValue({
+      canAction: false,
+      nodes: [],
+      originator: { name: '测试申请人' },
+      state: 'RUNNING',
+      status: 'RUNNING',
+    });
+    mocks.contract.mockResolvedValue({
+      id: 'contract-1',
+      finance: { receipts: [{ id: 'refund-1', kind: 'REFUND' }] },
+    });
+    mountWorkbench();
+    await vi.waitFor(() =>
+      expect(approvalDialog()?.textContent).toContain('测试客户退款'),
+    );
+    await click('打开原单');
+    await vi.waitFor(() =>
+      expect(
+        approvalDialog()?.querySelector<HTMLElement>('[data-source]')?.dataset
+          .source,
+      ).toBe('contract-1:refunds:refund-1'),
+    );
   });
 
   it('opens the matching approval round, then refreshes the active scope after a decision', async () => {

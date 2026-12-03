@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   previewApproval: vi.fn(),
   definition: vi.fn(),
   scroll: vi.fn(),
+  success: vi.fn(),
 }));
 vi.mock('#/api/fdmplatform', () => ({
   newIdempotencyKey: () => 'experience-operation',
@@ -197,7 +198,7 @@ vi.mock('ant-design-vue', () => {
     Spin: block,
     Switch: input,
     Textarea: input,
-    message: { success: vi.fn() },
+    message: { success: mocks.success },
   };
 });
 
@@ -274,71 +275,146 @@ afterEach(() => {
 });
 
 describe('办理表单纠错与内容保护', () => {
-  it('从当前采购申请表单计算预览，再随附件提交本单新增的审批节点', async () => {
+  it.each([
+    {
+      action: 'CREATE_REQUEST',
+      kind: 'requests',
+      latest: { requests: [{ id: 'request', status: 'SUBMITTED' }] },
+      success: '已提交采购申请审批',
+    },
+    {
+      action: 'CREATE_INVOICE',
+      kind: 'invoices',
+      latest: {
+        finance: { invoices: [{ id: 'invoice', status: 'PENDING_APPROVAL' }] },
+      },
+      success: '已提交开票审批',
+    },
+    {
+      action: 'REQUEST_REFUND',
+      kind: 'refunds',
+      latest: {
+        finance: {
+          receipts: [
+            { id: 'refund', kind: 'REFUND', status: 'PENDING_APPROVAL' },
+          ],
+        },
+      },
+      success: '已提交退款审批',
+    },
+  ])(
+    '$action 从当前表单计算预览，再随附件提交本单新增的审批节点',
+    async ({ action, kind, latest, success }) => {
+      mocks.previewApproval.mockResolvedValueOnce({
+        baselineToken: 'purchase-request-route',
+      });
+      mocks.definition.mockReturnValueOnce({
+        ...definition(),
+        action,
+      });
+      mocks.contract.mockResolvedValueOnce({
+        id: 'contract',
+        version: 2,
+        code: 'HT-1',
+        allowedActions: [action],
+      });
+      mocks.submit.mockResolvedValueOnce({
+        id: 'contract',
+        version: 3,
+        ...latest,
+      });
+      const { host } = mount(DocumentAction, {
+        action,
+        contractId: 'contract',
+        kind,
+        open: true,
+      });
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-edit-approval]')).toBeTruthy(),
+      );
+      click(host, '[data-edit-approval]');
+      expect(mocks.previewApproval).not.toHaveBeenCalled();
+      await fill(host, '金额', '12');
+      await fill(host, '用途', '辅料');
+      click(host, '[data-edit-approval]');
+      await vi.waitFor(() =>
+        expect(mocks.previewApproval).toHaveBeenCalledExactlyOnceWith(
+          'contract',
+          {
+            action,
+            expectedVersion: 2,
+            payload: { amount: '12', remark: '辅料' },
+          },
+        ),
+      );
+      click(host, '[data-attach]');
+      await nextTick();
+      click(host, '[data-submit]');
+      await vi.waitFor(() =>
+        expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+          'contract',
+          action,
+          2,
+          'experience-operation',
+          {
+            amount: '12',
+            remark: '辅料',
+            approvalCustomization: {
+              baselineToken: 'purchase-request-route',
+              additionalNodes: [
+                {
+                  actionType: 'AND',
+                  afterIndex: 1,
+                  name: '成本复核',
+                  userIds: [12],
+                },
+              ],
+            },
+          },
+          [expect.objectContaining({ name: '附件.pdf' })],
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(mocks.success).toHaveBeenCalledWith(success),
+      );
+    },
+  );
+
+  it('never sends refund customization when the finance form is switched to reversal', async () => {
     mocks.previewApproval.mockResolvedValueOnce({
-      baselineToken: 'purchase-request-route',
+      baselineToken: 'refund-route',
     });
     mocks.definition.mockReturnValueOnce({
       ...definition(),
-      action: 'CREATE_REQUEST',
+      action: 'REVERSE_RECEIPT',
+      fields: [
+        { key: 'kind', label: '更正类型', default: 'REFUND', required: true },
+      ],
     });
     mocks.contract.mockResolvedValueOnce({
       id: 'contract',
       version: 2,
-      code: 'HT-1',
-      allowedActions: ['CREATE_REQUEST'],
+      allowedActions: ['REVERSE_RECEIPT'],
     });
     mocks.submit.mockResolvedValueOnce({ id: 'contract', version: 3 });
     const { host } = mount(DocumentAction, {
-      action: 'CREATE_REQUEST',
+      action: 'REVERSE_RECEIPT',
       contractId: 'contract',
-      kind: 'requests',
+      kind: 'refunds',
       open: true,
     });
     await vi.waitFor(() =>
       expect(host.querySelector('[data-edit-approval]')).toBeTruthy(),
     );
     click(host, '[data-edit-approval]');
-    expect(mocks.previewApproval).not.toHaveBeenCalled();
-    await fill(host, '金额', '12');
-    await fill(host, '用途', '辅料');
-    click(host, '[data-edit-approval]');
     await vi.waitFor(() =>
-      expect(mocks.previewApproval).toHaveBeenCalledExactlyOnceWith(
-        'contract',
-        {
-          action: 'CREATE_REQUEST',
-          expectedVersion: 2,
-          payload: { amount: '12', remark: '辅料' },
-        },
-      ),
+      expect(mocks.previewApproval).toHaveBeenCalledOnce(),
     );
-    click(host, '[data-attach]');
-    await nextTick();
+    await fill(host, '更正类型', 'REVERSAL');
+    expect(host.querySelector('[data-edit-approval]')).toBeNull();
     click(host, '[data-submit]');
     await vi.waitFor(() =>
-      expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
-        'contract',
-        'CREATE_REQUEST',
-        2,
-        'experience-operation',
-        {
-          amount: '12',
-          remark: '辅料',
-          approvalCustomization: {
-            baselineToken: 'purchase-request-route',
-            additionalNodes: [
-              {
-                actionType: 'AND',
-                afterIndex: 1,
-                name: '成本复核',
-                userIds: [12],
-              },
-            ],
-          },
-        },
-        [expect.objectContaining({ name: '附件.pdf' })],
-      ),
+      expect(mocks.submit.mock.lastCall?.[4]).toEqual({ kind: 'REVERSAL' }),
     );
   });
 

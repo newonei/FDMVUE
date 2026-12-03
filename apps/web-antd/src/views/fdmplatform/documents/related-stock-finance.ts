@@ -10,6 +10,7 @@ import {
   invoiceAvailable,
   receiptAvailable,
   receiptKind,
+  receiptRefundable,
   shipmentKind,
 } from './model';
 
@@ -39,7 +40,9 @@ export function stockFinanceRelatedDefinition(
         ['STOCK_RESERVE', 'STOCK_SHIP'].includes(action)) ||
       (sourceKind === 'shipments' && action === 'STOCK_RETURN') ||
       (sourceKind === 'receipts' &&
-        ['BIND_ALLOCATION', 'REVERSE_RECEIPT'].includes(action)) ||
+        ['BIND_ALLOCATION', 'REQUEST_REFUND', 'REVERSE_RECEIPT'].includes(
+          action,
+        )) ||
       (sourceKind === 'invoices' && action === 'BIND_ALLOCATION')
     )
   )
@@ -148,10 +151,14 @@ export function stockFinanceRelatedDefinition(
     return result;
   }
   if (sourceKind === 'receipts') {
+    const balance =
+      action === 'BIND_ALLOCATION'
+        ? receiptAvailable(contract, record)
+        : receiptRefundable(contract, record);
     if (
       receiptKind(record) !== 'PAYMENT' ||
       record.status !== 'CONFIRMED' ||
-      !positive(receiptAvailable(contract, record))
+      !positive(balance)
     )
       throw new Error('当前回款未确认或已无可用余额，无法办理此操作');
     lock('receiptId', record.id, '当前回款已变化，请刷新后重试');

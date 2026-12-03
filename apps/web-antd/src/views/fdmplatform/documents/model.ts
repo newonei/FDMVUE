@@ -319,14 +319,15 @@ export const documentDefinitions: Record<DocumentKind, DocumentDefinition> = {
     route: `${finance}refunds`,
     fields: [
       'kind|类型',
+      'status|状态',
       'cashMovementDate|退款 / 冲销日期',
       'amount|原币金额',
       'currency|币种',
       'rmbAmount|人民币金额',
       'reason|原因',
     ],
-    create: ['REVERSE_RECEIPT'],
-    actions: ['REFRESH_RECEIPT_FX'],
+    create: ['REVERSE_RECEIPT', 'REQUEST_REFUND'],
+    actions: ['REFRESH_RECEIPT_FX', 'WITHDRAW_REFUND_APPROVAL'],
   },
   invoices: {
     title: '开票记录',
@@ -348,7 +349,11 @@ export const documentDefinitions: Record<DocumentKind, DocumentDefinition> = {
       'status|状态',
     ],
     create: ['CREATE_INVOICE'],
-    actions: ['SUPPLEMENT_INVOICE', 'VOID_INVOICE'],
+    actions: [
+      'SUPPLEMENT_INVOICE',
+      'VOID_INVOICE',
+      'WITHDRAW_INVOICE_APPROVAL',
+    ],
   },
   allocations: {
     title: '回款核销单',
@@ -468,7 +473,19 @@ export function documentStatuses(kind: DocumentKind): string[] {
     orders: ['ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED'],
     production: ['ACCEPTED', 'IN_PROGRESS', 'COMPLETED'],
     receipts: ['PENDING', 'CONFIRMED', 'CANCELLED'],
-    invoices: ['VALID', 'VOID'],
+    refunds: [
+      'PENDING_APPROVAL',
+      'CONFIRMED',
+      'APPROVAL_REJECTED',
+      'APPROVAL_WITHDRAWN',
+    ],
+    invoices: [
+      'PENDING_APPROVAL',
+      'VALID',
+      'APPROVAL_REJECTED',
+      'APPROVAL_WITHDRAWN',
+      'VOID',
+    ],
     costs: ['ESTIMATED', 'COMMITTED', 'COLLECTED'],
   };
   return statuses[kind] ?? [];
@@ -511,7 +528,11 @@ export function documentRecords(
     if (kind === 'shipments') return shipmentKind(record) === 'OUTBOUND';
     if (kind === 'salesReturns') return shipmentKind(record) === 'RETURN';
     if (kind === 'receipts')
-      return receiptKind(record) === 'PAYMENT' && Number(record.amount) > 0;
+      return (
+        receiptKind(record) === 'PAYMENT' &&
+        Number(record.amount) > 0 &&
+        !record.refundSourceOnly
+      );
     if (kind === 'refunds')
       return ['REFUND', 'REVERSAL'].includes(receiptKind(record));
     return true;
@@ -580,7 +601,12 @@ export function receiptAvailable(
 ): string {
   let amount = receiptContractValue(contract, receipt);
   for (const entry of contract.finance?.receipts ?? [])
-    if (entry.originalReceiptId === receipt.id)
+    if (
+      entry.originalReceiptId === receipt.id &&
+      (!entry.status ||
+        entry.status === 'CONFIRMED' ||
+        entry.status === 'PENDING_APPROVAL')
+    )
       amount = amount.plus(receiptContractValue(contract, entry));
   return decimalText(
     BigNumber.maximum(
@@ -597,7 +623,8 @@ export function receiptSettlement(contract: Contract, receipt: BusinessRecord) {
   );
   let refunded = new BigNumber(0);
   for (const entry of refunds)
-    refunded = refunded.plus(decimal(entry.amount).abs());
+    if (!entry.status || entry.status === 'CONFIRMED')
+      refunded = refunded.plus(decimal(entry.amount).abs());
   return {
     allocated: decimalText(
       allocationBalance(contract, 'receiptId', receipt.id),
@@ -619,6 +646,11 @@ export function receiptRefundable(
   contract: Contract,
   receipt: BusinessRecord,
 ): string {
+  if (
+    receipt.refundableAmount !== undefined &&
+    receipt.refundableAmount !== null
+  )
+    return decimalText(decimal(receipt.refundableAmount));
   const available = decimal(receiptAvailable(contract, receipt));
   if (!receipt.currency || receipt.currency === contract.currency)
     return decimalText(available);
@@ -658,9 +690,12 @@ export function documentActionUnavailableReason(
   )
     return '仅可撤销尚未经财务确认的回款登记，请刷新记录';
   if (
-    ['CONFIRM_RECEIPT', 'REFRESH_RECEIPT_FX', 'REVERSE_RECEIPT'].includes(
-      action,
-    ) &&
+    [
+      'CONFIRM_RECEIPT',
+      'REFRESH_RECEIPT_FX',
+      'REQUEST_REFUND',
+      'REVERSE_RECEIPT',
+    ].includes(action) &&
     record.status === 'CANCELLED'
   )
     return '回款登记已撤销，仅可查看历史记录';
@@ -669,6 +704,11 @@ export function documentActionUnavailableReason(
     record.approvalStage === 'DINGTALK'
   )
     return '回款审批中，请等待审批结果';
+  if (
+    action === 'WITHDRAW_REFUND_APPROVAL' &&
+    record.canWithdrawApproval !== true
+  )
+    return '当前退款记录无法撤回审批';
   if (action === 'CANCEL_REQUEST') {
     if (isHistoricalRequest(record)) return '历史补审申请仅保留审批记录';
     if (requestInApproval(record)) return '请先撤回采购申请审批';
@@ -714,6 +754,17 @@ export function documentActionUnavailableReason(
     )
   )
     return '没有可取消采购余额';
+  if (
+    ['SUPPLEMENT_INVOICE', 'VOID_INVOICE'].includes(action) &&
+    record.status !== undefined &&
+    record.status !== 'VALID'
+  )
+    return '发票生效后才能补录或作废';
+  if (
+    action === 'WITHDRAW_INVOICE_APPROVAL' &&
+    record.canWithdrawApproval !== true
+  )
+    return '当前开票记录无法撤回审批';
   if (action === 'VOID_INVOICE') {
     if (record.type === 'CREDIT_NOTE')
       return '红字结果不能直接作废，请补充真实更正凭据';
@@ -775,6 +826,7 @@ export function documentActionDefinition(
         'CANCEL_RECEIPT',
         'CONFIRM_RECEIPT',
         'REFRESH_RECEIPT_FX',
+        'REQUEST_REFUND',
         'REVERSE_RECEIPT',
       ].includes(action)
     )
@@ -979,7 +1031,11 @@ export function documentActionDefinition(
           receipt.status === 'PENDING' &&
           (action !== 'CONFIRM_RECEIPT' || receipt.approvalStage !== 'DINGTALK')
         );
-      if (['BIND_ALLOCATION', 'REVERSE_RECEIPT'].includes(action))
+      if (
+        ['BIND_ALLOCATION', 'REQUEST_REFUND', 'REVERSE_RECEIPT'].includes(
+          action,
+        )
+      )
         return (
           receiptKind(receipt) === 'PAYMENT' && receipt.status === 'CONFIRMED'
         );
@@ -991,18 +1047,22 @@ export function documentActionDefinition(
       value: receipt.id,
       label: `${receipt.receivedAt} · ${receipt.currency} ${receipt.amount} · ${label(receipt.status)}`,
     }));
-  if (['BIND_ALLOCATION', 'REVERSE_RECEIPT'].includes(action)) {
+  const refundAction = ['REQUEST_REFUND', 'REVERSE_RECEIPT'].includes(action);
+  if (action === 'BIND_ALLOCATION' || refundAction) {
     optionsByKey.receiptId = receiptCandidates
       .filter((receipt) =>
-        decimal(receiptAvailable(contract, receipt)).isGreaterThan(0),
+        decimal(
+          refundAction
+            ? receiptRefundable(contract, receipt)
+            : receiptAvailable(contract, receipt),
+        ).isGreaterThan(0),
       )
       .map((receipt) => ({
         value: receipt.id,
-        label:
-          action === 'REVERSE_RECEIPT'
-            ? `${receipt.receivedAt ?? '回款'} · 可退 ${receipt.currency ?? contract.currency} ${receiptRefundable(contract, receipt)}`
-            : `${receipt.receivedAt ?? '回款'} · 可用 ${contract.currency} ${receiptAvailable(contract, receipt)}`,
-        ...(action === 'REVERSE_RECEIPT'
+        label: refundAction
+          ? `${receipt.receivedAt ?? '回款'} · 可退 ${receipt.currency ?? contract.currency} ${receiptRefundable(contract, receipt)}`
+          : `${receipt.receivedAt ?? '回款'} · 可用 ${contract.currency} ${receiptAvailable(contract, receipt)}`,
+        ...(refundAction
           ? { fill: { amount: receiptRefundable(contract, receipt) } }
           : {}),
       }));
@@ -1138,7 +1198,7 @@ export function documentActionDefinition(
       plans: action === 'SAVE_PLAN' ? 'id' : 'planId',
       orders: 'orderId',
       receipts: 'receiptId',
-      refunds: 'receiptId',
+      refunds: action === 'WITHDRAW_REFUND_APPROVAL' ? 'refundId' : 'receiptId',
       invoices: 'invoiceId',
       allocations: 'allocationId',
       costs: 'costId',

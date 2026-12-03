@@ -35,6 +35,7 @@ import { useInMergedView } from '../components/merged-view';
 import { useListColumns } from '../components/useListColumns';
 import {
   errorText,
+  invoiceStatusLabel,
   label,
   money,
   receiptStatusLabel,
@@ -364,8 +365,10 @@ const handoff = computed(() =>
 const statusOptions = computed(() =>
   (isIntake.value ? [] : documentStatuses(effectiveKind.value)).map((value) => {
     let statusLabel = statusLabels[value];
-    if (effectiveKind.value === 'receipts')
+    if (['receipts', 'refunds'].includes(effectiveKind.value))
       statusLabel = receiptStatusLabel(value);
+    else if (effectiveKind.value === 'invoices')
+      statusLabel = invoiceStatusLabel(value);
     else if (effectiveKind.value === 'requests')
       statusLabel = requestApprovalLabel(value) ?? statusLabel;
     return { value, label: statusLabel };
@@ -475,8 +478,10 @@ function cell(row: DocumentRow, key: string) {
   }
   if (key === 'transferStatus')
     return transferStatusLabel(row.record.transferStatus);
-  if (effectiveKind.value === 'receipts' && key === 'status')
+  if (['receipts', 'refunds'].includes(effectiveKind.value) && key === 'status')
     return receiptStatusLabel(row.record.status, row.record.approvalStage);
+  if (effectiveKind.value === 'invoices' && key === 'status')
+    return invoiceStatusLabel(row.record.status);
   if (key === 'allocationType') return allocationKind(row.record);
   if (key === 'issuerName') return invoiceIssuer(row.record) ?? '未填写';
   if (key === 'buyerInfo')

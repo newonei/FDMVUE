@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { OtherInRow } from './doc-model';
 
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type { Product } from '#/api/fdmplatform/products';
 import type { InventoryWarehouse, StockIn } from '#/api/fdmplatform/warehouse';
 
@@ -12,6 +13,7 @@ import {
   Button,
   Input,
   InputNumber,
+  message,
   Modal,
   Select,
 } from 'ant-design-vue';
@@ -19,8 +21,11 @@ import {
 import {
   createOtherIn,
   getInventoryWarehouses,
+  isWarehouseApprovalRequest,
+  previewWarehouseApproval,
 } from '#/api/fdmplatform/warehouse';
 
+import DocumentApprovalCustomizationControl from '../../components/DocumentApprovalCustomizationControl.vue';
 import { errorText } from '../../data';
 import { localDate } from '../../purchase/quotes/comparison';
 import { IN_SOURCES, otherInErrors, otherInLines } from './doc-model';
@@ -47,6 +52,7 @@ const pickerOpen = ref(false);
 const saving = ref(false);
 const error = ref('');
 const submitted = ref(false);
+const approvalCustomization = ref<ApprovalCustomization>();
 let idempotencyKey = '';
 const form = ref({
   warehouseId: undefined as string | undefined,
@@ -61,6 +67,7 @@ watch(
   async (open) => {
     if (!open) return;
     idempotencyKey = crypto.randomUUID();
+    approvalCustomization.value = undefined;
     submitted.value = false;
     error.value = '';
     rows.value = [];
@@ -102,21 +109,36 @@ function remove(row: OtherInRow) {
   rows.value = rows.value.filter((entry) => entry !== row);
 }
 
+const entryRequest = computed(() => {
+  if (errors.value.sheet || Object.keys(errors.value.lines).length > 0)
+    return undefined;
+  return {
+    idempotencyKey,
+    warehouseId: form.value.warehouseId ?? '',
+    receivedDate: form.value.receivedDate || undefined,
+    source: form.value.source.trim(),
+    remark: form.value.remark.trim() || undefined,
+    lines: otherInLines(rows.value),
+  };
+});
+
 async function save() {
   submitted.value = true;
-  if (errors.value.sheet || Object.keys(errors.value.lines).length > 0) return;
+  const request = entryRequest.value;
+  if (!request) return;
   saving.value = true;
   error.value = '';
   try {
     const result = await createOtherIn({
-      idempotencyKey,
-      warehouseId: form.value.warehouseId ?? '',
-      receivedDate: form.value.receivedDate || undefined,
-      source: form.value.source.trim(),
-      remark: form.value.remark.trim() || undefined,
-      lines: otherInLines(rows.value),
+      ...request,
+      approvalCustomization: approvalCustomization.value,
     });
-    emit('saved', result);
+    if (isWarehouseApprovalRequest(result)) {
+      message.success('入库审批单已保存，可在「我的审批」查看');
+      emit('close');
+    } else {
+      emit('saved', result);
+    }
   } catch (error_) {
     error.value = errorText(error_);
   } finally {
@@ -248,6 +270,15 @@ async function save() {
       </div>
     </div>
     <template #footer>
+      <DocumentApprovalCustomizationControl
+        v-if="entryRequest"
+        v-model="approvalCustomization"
+        :disabled="saving"
+        :preview="
+          () =>
+            entryRequest && previewWarehouseApproval('other-ins', entryRequest)
+        "
+      />
       <span class="stock-footer-count">将入库 {{ rows.length }} 行</span>
       <Button @click="emit('close')">取消</Button>
       <Button type="primary" :loading="saving" @click="save">确认入库</Button>
