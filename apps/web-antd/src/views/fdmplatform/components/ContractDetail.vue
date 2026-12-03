@@ -27,6 +27,8 @@ import type { StockIn, StockOut } from '#/api/fdmplatform/warehouse';
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
+import { CircleCheckBig, CircleX, LockKeyhole } from '@vben/icons';
+
 import {
   Alert,
   Button,
@@ -91,6 +93,7 @@ import {
   salesChannelOf,
 } from '../sales-channel';
 import { detailTabFor } from '../workspaces';
+import { contractDetailStatus } from './contract-detail-status';
 import { contractFileCounts } from './contract-files';
 import { contractMainline, contractNextStep } from './contract-mainline';
 import { contractItemPipeline } from './contract-progress';
@@ -437,6 +440,9 @@ const contractTitle = computed(() => {
 });
 const ended = computed(() =>
   ['CANCELLED', 'CLOSED'].includes(props.contract?.status ?? ''),
+);
+const detailStatus = computed(() =>
+  props.contract ? contractDetailStatus(props.contract) : undefined,
 );
 const allowed = (action: string) =>
   Boolean(props.contract?.allowedActions.includes(action));
@@ -1134,28 +1140,54 @@ async function download(file: { id: string; name: string }) {
     <div v-if="contract" class="contract-detail contract-layout">
       <div class="contract-main">
         <section class="identity">
-          <div class="identity-tags">
-            <Tag
-              :color="
-                ended
-                  ? 'default'
-                  : contract.status === 'DRAFT'
-                    ? 'default'
-                    : 'blue'
-              "
+          <div class="identity-tags contract-status-strip">
+            <div
+              v-if="detailStatus"
+              aria-label="合同状态"
+              class="contract-status-main"
+              role="group"
             >
-              {{ label(contract.status) }}
-            </Tag>
-            <Tag
-              v-if="contract.approvalStage === 'DINGTALK'"
-              color="processing"
-            >
-              审批中
-            </Tag>
-            <Tag>{{ productCategoryLabel(contract.productCategory) }}</Tag>
-            <Tag v-if="contract.businessType">
-              {{ label(contract.businessType) }}
-            </Tag>
+              <Tag
+                :class="`contract-status-badge--${detailStatus.tone}`"
+                :color="detailStatus.tone"
+                class="contract-status-badge"
+              >
+                <CircleCheckBig
+                  v-if="detailStatus.tone === 'success'"
+                  aria-hidden="true"
+                  class="contract-status-icon"
+                />
+                <CircleX
+                  v-else-if="detailStatus.tone === 'error'"
+                  aria-hidden="true"
+                  class="contract-status-icon"
+                />
+                <LockKeyhole
+                  v-else-if="contract.status === 'CLOSED'"
+                  aria-hidden="true"
+                  class="contract-status-icon"
+                />
+                <span>{{ detailStatus.label }}</span>
+              </Tag>
+              <span
+                v-if="detailStatus.details.length"
+                class="contract-status-details"
+              >
+                {{ detailStatus.details.join(' · ') }}
+              </span>
+            </div>
+            <div class="contract-status-context">
+              <Tag
+                v-if="contract.approvalStage === 'DINGTALK'"
+                color="processing"
+              >
+                审批中
+              </Tag>
+              <Tag>{{ productCategoryLabel(contract.productCategory) }}</Tag>
+              <Tag v-if="contract.businessType">
+                {{ label(contract.businessType) }}
+              </Tag>
+            </div>
           </div>
           <dl class="info-grid">
             <dt>对应客户</dt>
@@ -2202,7 +2234,53 @@ section.identity {
 .identity-tags {
   display: flex;
   flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.contract-status-main,
+.contract-status-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+
+.contract-status-main {
+  gap: 4px 8px;
+}
+
+.contract-status-context {
   gap: 4px;
+}
+
+.contract-status-context :deep(.ant-tag),
+.contract-status-badge {
+  margin-inline-end: 0;
+}
+
+.contract-status-badge {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  padding-inline: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 22px;
+  border-radius: 6px;
+}
+
+.contract-status-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.contract-status-details {
+  font-size: 13px;
+  line-height: 20px;
+  color: hsl(var(--muted-foreground));
+  overflow-wrap: anywhere;
 }
 
 .identity-line {

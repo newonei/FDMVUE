@@ -567,6 +567,36 @@ afterEach(() => {
 });
 
 describe('contractDetail workboard integration', () => {
+  it('renders different identity badges for native completion, unverified closure, and cancellation', async () => {
+    const { host, props } = await mountDetail();
+    const badge = () =>
+      host.querySelector('.contract-status-strip .contract-status-badge');
+    props.contract = {
+      ...contract(),
+      status: 'CLOSED',
+      termination: { action: 'CLOSE_CONTRACT' },
+    };
+    await nextTick();
+    expect(badge()?.textContent?.trim()).toBe('已完结');
+    expect(badge()?.classList.contains('contract-status-badge--success')).toBe(
+      true,
+    );
+
+    props.contract = { ...contract(), status: 'CLOSED' };
+    await nextTick();
+    expect(badge()?.textContent?.trim()).toBe('已关闭');
+    expect(badge()?.classList.contains('contract-status-badge--warning')).toBe(
+      true,
+    );
+
+    props.contract = { ...contract(), status: 'CANCELLED' };
+    await nextTick();
+    expect(badge()?.textContent?.trim()).toBe('已取消');
+    expect(badge()?.classList.contains('contract-status-badge--error')).toBe(
+      true,
+    );
+  });
+
   it('shows the signed-date RMB equivalent beside the original foreign total', async () => {
     const { host, props } = await mountDetail();
     mocks.convertToRmb.mockResolvedValueOnce({

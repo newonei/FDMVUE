@@ -237,7 +237,7 @@ function contractStage(contract: Contract): MainlineStage {
 }
 
 /** Amounts come only from the server ledger summary; unread or incomplete ledgers stay 待核对. */
-function ledger(contract: Contract) {
+export function contractLedger(contract: Contract) {
   const summary = contract.financeSummary;
   if (
     !summary ||
@@ -264,12 +264,12 @@ function moneyStage(
   key: MainlineKey,
   title: string,
   contract: Contract,
-  pick: (facts: NonNullable<ReturnType<typeof ledger>>) => {
+  pick: (facts: NonNullable<ReturnType<typeof contractLedger>>) => {
     details: [string, BigNumber | undefined][];
     done: BigNumber | undefined;
   },
 ): MainlineStage {
-  const facts = ledger(contract);
+  const facts = contractLedger(contract);
   const money = (value: BigNumber | undefined) =>
     value ? nativeMoney(value.toFixed(2), contract.currency) : '待核对';
   if (!facts)
