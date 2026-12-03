@@ -1,6 +1,7 @@
 import type { AxiosRequestConfig } from '@vben/request';
 
 import type { MigrationInfo } from './business-documents';
+import type { ApprovalCustomization } from './document-approval';
 import type { ProductAttributes } from './products';
 
 import { requestClient } from '#/api/request';
@@ -13,6 +14,7 @@ export { newIdempotencyKey } from './idempotency';
 
 export type Decimal = number | string;
 export type BusinessRecord = Record<string, unknown> & {
+  approvalCustomization?: ApprovalCustomization;
   createdAt?: number | string;
   id: string;
   name?: string;

@@ -68,6 +68,32 @@ describe('closure quantity reference', () => {
       )[0]?.remainingRequestQuantity,
     ).toBe('1000');
   });
+  it('does not count historical approval or a withdrawn approval draft as operational quantity', () => {
+    const items = [{ contractItemId: 'line', quantity: '600' }];
+    expect(
+      contractItemProgress(
+        contract({
+          requests: [
+            {
+              id: 'history',
+              status: 'ARCHIVED',
+              historicalApproval: { outcome: 'AGREED' },
+              items,
+            },
+            {
+              id: 'withdrawn',
+              status: 'DRAFT',
+              approvalInstanceKey: 'approval',
+              items,
+            },
+          ],
+        }),
+      )[0],
+    ).toMatchObject({
+      requestedQuantity: '0',
+      remainingRequestQuantity: '1000',
+    });
+  });
   it('does not infer full coverage from an omitted request array', () => {
     expect(
       contractItemProgress(contract({ requests: undefined }))[0]

@@ -7,6 +7,7 @@ import BigNumber from 'bignumber.js';
 
 import { rows } from '../data';
 import { contractLabel, documentLabel } from '../document-label';
+import { requestCanExecute } from '../purchase/request-approval';
 import { currentDocument, documentActionDefinition } from './model';
 import { stockFinanceRelatedDefinition } from './related-stock-finance';
 
@@ -79,6 +80,7 @@ export function relatedCreations(
       ];
     }
     case 'requests': {
+      if (!requestCanExecute(record)) return [];
       return [
         { kind: 'tasks', action: 'ASSIGN_FULFILLMENT', title: '分派采购任务' },
       ];

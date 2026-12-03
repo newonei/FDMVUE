@@ -42,6 +42,9 @@ const financeType = computed(() => {
   return type === 'PAYMENT' || type === 'REIMBURSEMENT' ? type : undefined;
 });
 const receipt = computed(() => props.target.docType === 'CUSTOMER_RECEIPT');
+const purchaseRequest = computed(
+  () => props.target.docType === 'PURCHASE_REQUEST',
+);
 const order = computed(() => ({
   contractId: props.target.contractId || 'standalone',
   orderId: props.target.id,
@@ -140,7 +143,9 @@ onBeforeUnmount(() => sequence++);
   />
   <FdmResizableDrawer
     v-else
-    :title="receipt ? '回款原单' : '合同订单'"
+    :title="
+      purchaseRequest ? '采购申请原单' : receipt ? '回款原单' : '合同订单'
+    "
     open
     resize-key="approval-original"
     width="min(820px, 100vw)"
@@ -150,7 +155,10 @@ onBeforeUnmount(() => sequence++);
       <Button @click="emit('close')">返回审批</Button>
     </template>
     <div v-if="loading" role="status"><Spin size="small" /> 正在读取原单</div>
-    <OriginalDocumentPreview v-else-if="receipt" :target="target" />
+    <OriginalDocumentPreview
+      v-else-if="receipt || purchaseRequest"
+      :target="target"
+    />
     <Alert
       v-else-if="loadError"
       :description="loadError"

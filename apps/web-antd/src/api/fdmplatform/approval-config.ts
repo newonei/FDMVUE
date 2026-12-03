@@ -83,6 +83,14 @@ export function saveApprovalConfigs(data: ApprovalConfig[]) {
   return requestClient.put<ApprovalConfig[]>(base, data);
 }
 
+export function preparePurchaseRequestTemplate() {
+  return requestClient.post<ApprovalConfig[]>(
+    `${base}/purchase-request-template`,
+    undefined,
+    { silent: true },
+  );
+}
+
 export function previewApprovalImport(data: ApprovalImportRequest) {
   return requestClient.post<ApprovalImportResult>(
     `${base}/import/preview`,

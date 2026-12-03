@@ -20,6 +20,11 @@ import {
 import { formatTemporalField } from '../date-display';
 import { contractLabel, documentLabel } from '../document-label';
 import { requestLineDefaults } from '../products/feedback-model';
+import {
+  isHistoricalRequest,
+  requestCanExecute,
+  requestInApproval,
+} from '../purchase/request-approval';
 export function actionTitle(action: string): string {
   return (
     (
@@ -148,6 +153,7 @@ export const documentDefinitions: Record<DocumentKind, DocumentDefinition> = {
     fields: [
       'requestItems|产品 · 数量',
       'requiredDate|需求日期',
+      'status|申请状态',
       'ownerUserId|采购经办',
       'assignmentStatus|分派进度',
       'transferStatus|转采购进度',
@@ -155,7 +161,12 @@ export const documentDefinitions: Record<DocumentKind, DocumentDefinition> = {
       'remark|说明',
     ],
     create: ['CREATE_REQUEST'],
-    actions: ['ASSIGN_FULFILLMENT', 'CANCEL_REQUEST'],
+    actions: [
+      'WITHDRAW_REQUEST_APPROVAL',
+      'RESUBMIT_REQUEST_APPROVAL',
+      'ASSIGN_FULFILLMENT',
+      'CANCEL_REQUEST',
+    ],
   },
   tasks: {
     title: '采购待办与分派',
@@ -404,7 +415,9 @@ export function pendingRequestItems(
   return (contract.requests ?? [])
     .filter(
       (entry) =>
-        entry.status === 'ACTIVE' && (!request || entry.id === request.id),
+        entry.status === 'ACTIVE' &&
+        requestCanExecute(entry) &&
+        (!request || entry.id === request.id),
     )
     .flatMap((entry) =>
       rows(entry.items).flatMap((item) => {
@@ -449,7 +462,7 @@ export function shipmentKind(record: BusinessRecord): string {
 }
 export function documentStatuses(kind: DocumentKind): string[] {
   const statuses: Partial<Record<DocumentKind, string[]>> = {
-    requests: ['ACTIVE', 'CANCELLED'],
+    requests: ['ACTIVE', 'SUBMITTED', 'DRAFT', 'CANCELLED'],
     tasks: ['ASSIGNED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],
     plans: ['DRAFT', 'SUBMITTED', 'APPROVED', 'PARTIALLY_APPROVED', 'RETURNED'],
     orders: ['ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED'],
@@ -657,6 +670,8 @@ export function documentActionUnavailableReason(
   )
     return '回款审批中，请等待审批结果';
   if (action === 'CANCEL_REQUEST') {
+    if (isHistoricalRequest(record)) return '历史补审申请仅保留审批记录';
+    if (requestInApproval(record)) return '请先撤回采购申请审批';
     if (record.status === 'CANCELLED') return '采购申请已取消';
     if (contract.purchaseOrders?.some((order) => order.requestId === record.id))
       return '已下单申请需先处理执行余额，不可直接取消';
@@ -682,6 +697,16 @@ export function documentActionUnavailableReason(
     )
       return '已生效申请需先变更方案并释放预留';
   }
+  if (
+    action === 'WITHDRAW_REQUEST_APPROVAL' &&
+    record.canWithdrawApproval !== true
+  )
+    return '当前申请无法撤回审批';
+  if (
+    action === 'RESUBMIT_REQUEST_APPROVAL' &&
+    (isHistoricalRequest(record) || record.canResubmitApproval !== true)
+  )
+    return '当前申请无法重新提交审批';
   if (
     action === 'CANCEL_ORDER' &&
     !rows(record.lines).some((line) =>
@@ -788,7 +813,10 @@ export function documentActionDefinition(
         : {}),
     })),
     requestId: (contract.requests ?? [])
-      .filter((request) => request.status !== 'CANCELLED')
+      .filter(
+        (request) =>
+          request.status !== 'CANCELLED' && !isHistoricalRequest(request),
+      )
       .map((request) => ({
         value: request.id,
         label: documentLabel(
@@ -797,13 +825,15 @@ export function documentActionDefinition(
           contract.code,
         ),
       })),
-    requestItemId: (contract.requests ?? []).flatMap((request) =>
-      rows(request.items).map((item) => ({
-        value: item.id,
-        label: `${itemName(item.contractItemId)} · 申请 ${item.quantity}`,
-        when: { requestId: request.id },
-      })),
-    ),
+    requestItemId: (contract.requests ?? [])
+      .filter((request) => !isHistoricalRequest(request))
+      .flatMap((request) =>
+        rows(request.items).map((item) => ({
+          value: item.id,
+          label: `${itemName(item.contractItemId)} · 申请 ${item.quantity}`,
+          when: { requestId: request.id },
+        })),
+      ),
     assignmentId: assignments
       .filter((assignment) => assignment.status !== 'CANCELLED')
       .filter((assignment) => {

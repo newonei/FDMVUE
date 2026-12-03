@@ -1,3 +1,7 @@
+import type {
+  ApprovalCustomization,
+  DocumentApprovalPreview,
+} from './document-approval';
 import type { BusinessRecord, Decimal, DocumentRow, PageResult } from './index';
 import type { ProductStructure } from './products';
 
@@ -204,7 +208,7 @@ export interface ProcurementOrderView {
   companyName: string;
   contractCode: string;
   contractName: string;
-  order: BusinessRecord;
+  order: BusinessRecord & { approvalCustomization?: ApprovalCustomization };
   details: {
     /** 辅料明细表：整份清单，勾选本次需要的 */
     accessories?: OrderAccessory[];
@@ -292,6 +296,7 @@ export interface PurchaseOrderEntryLine {
   id?: string;
 }
 export interface PurchaseOrderEntry {
+  approvalCustomization?: ApprovalCustomization;
   sourceContractId?: string;
   sourceOrderId?: string;
   idempotencyKey: string;
@@ -342,6 +347,19 @@ export interface CreatedProcurementOrders {
 export function createProcurementOrder(data: PurchaseOrderEntry) {
   return requestClient.post<CreatedProcurementOrders>(
     `${procurementBase}/orders`,
+    data,
+  );
+}
+/** 用当前表单数据预览提交时适用的固定审批节点。 */
+export function previewProcurementOrderApproval(
+  data: PurchaseOrderEntry,
+  editOf?: { contractId: string; orderId: string },
+) {
+  const path = editOf
+    ? orderPath(editOf.contractId, editOf.orderId)
+    : `${procurementBase}/orders`;
+  return requestClient.post<DocumentApprovalPreview | null>(
+    `${path}/approval-preview`,
     data,
   );
 }

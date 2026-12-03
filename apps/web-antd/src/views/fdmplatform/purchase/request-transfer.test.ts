@@ -9,6 +9,44 @@ function contract(requests: unknown[], assignments: unknown[] = []) {
 }
 
 describe('采购申请按来源明细分批转单', () => {
+  it.each(['SUBMITTED', 'DRAFT'])(
+    '状态为 %s 的申请不能从申请或任务转单',
+    (status) => {
+      const current = contract(
+        [
+          {
+            id: 'request',
+            status,
+            items: [{ id: 'line', availableQuantity: 12 }],
+          },
+        ],
+        [
+          {
+            id: 'task',
+            requestId: 'request',
+            requestItemId: 'line',
+            method: 'BUY',
+            availableQuantity: 12,
+          },
+        ],
+      );
+      expect(transferableRequestLines(current, 'request')).toEqual([]);
+      expect(transferableRequestLines(current, 'task')).toEqual([]);
+    },
+  );
+
+  it('历史补审记录即使带有活动状态和余额也不能转单', () => {
+    const current = contract([
+      {
+        id: 'historical',
+        status: 'ACTIVE',
+        historicalApproval: { outcome: 'AGREED' },
+        items: [{ id: 'line', availableQuantity: 12 }],
+      },
+    ]);
+    expect(transferableRequestLines(current, 'historical')).toEqual([]);
+  });
+
   it('100 条明细转出 50 条后只带出余下 50 条，原申请保持完整', () => {
     const items = Array.from({ length: 100 }, (_, index) => ({
       id: `line-${index}`,

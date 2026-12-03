@@ -7,6 +7,11 @@ import BigNumber from 'bignumber.js';
 
 import { rows } from '../data';
 import { nativeMoney } from '../documents/migration-display';
+import {
+  isHistoricalRequest,
+  requestCanExecute,
+  requestInApproval,
+} from '../purchase/request-approval';
 import { contractItemProgress } from './contract-progress';
 import { contractQuickActionReason } from './contract-workflow';
 
@@ -358,7 +363,7 @@ export function contractMainline(contract: Contract): MainlineStage[] {
     begun(
       purchase,
       (contract.requests ?? []).some(
-        (request) => request.status === 'ACTIVE',
+        (request) => request.status === 'ACTIVE' && requestCanExecute(request),
       ) ||
         (contract.assignments ?? []).some(
           (assignment) => assignment.status !== 'CANCELLED',
@@ -479,6 +484,19 @@ export function contractNextStep(
   const open = (key: MainlineKey) =>
     ['active', 'waiting'].includes(stage(key).state);
   if (open('purchase')) {
+    const submitted = contract.requests?.find(
+      (request) => !isHistoricalRequest(request) && requestInApproval(request),
+    );
+    if (submitted)
+      return {
+        title: '等待采购申请审批',
+        description: '审批通过后进入采购分派。',
+        button: '查看采购申请',
+        action: {
+          type: 'launch',
+          launch: { kind: 'requests', recordId: submitted.id },
+        },
+      };
     const missing = contractItemProgress(contract).filter((item) => {
       const value = decimal(item.remainingRequestQuantity);
       return value?.isGreaterThan(0);

@@ -56,6 +56,13 @@ import { contractLabel, documentLabel } from '../document-label';
 import { receiptFxDisplay } from '../finance/exchange-rates/model';
 import ProcurementStatusBadge from '../purchase/components/ProcurementStatusBadge.vue';
 import {
+  isHistoricalRequest,
+  requestApprovalLabel,
+  requestCanExecute,
+  requestHistoricalLabel,
+  requestInApproval,
+} from '../purchase/request-approval';
+import {
   hasTransferableRequestItems,
   transferStatusLabel,
 } from '../purchase/request-transfer';
@@ -148,7 +155,7 @@ const canConvert = computed(
   () =>
     props.kind === 'requests' &&
     !!record.value &&
-    record.value.status !== 'CANCELLED' &&
+    requestCanExecute(record.value) &&
     !!contract.value &&
     ['CONFIRMED', 'EXECUTING'].includes(contract.value.status),
 );
@@ -209,6 +216,27 @@ const config = computed(() => documentDefinitions[props.kind]);
 const aiCheckType = computed(() => contractRecordAiCheckTypes[props.kind]);
 /** 回款记录用金智式抬头 + 分组字段，其它单据沿用通用字段表 */
 const receipt = computed(() => props.kind === 'receipts');
+const request = computed(() => props.kind === 'requests');
+const historicalRequest = computed(
+  () => request.value && record.value && isHistoricalRequest(record.value),
+);
+const approvalTarget = computed(() => {
+  if (!contract.value || !record.value) return undefined;
+  const { id, approvalInstanceKey, approvalApplicantUserId, approvalRemark } =
+    record.value;
+  const context = { id, contractId: contract.value.id };
+  if (receipt.value)
+    return { ...context, docType: 'CUSTOMER_RECEIPT' as const };
+  if (
+    request.value &&
+    (requestInApproval(record.value) ||
+      approvalInstanceKey ||
+      approvalApplicantUserId ||
+      approvalRemark)
+  )
+    return { ...context, docType: 'PURCHASE_REQUEST' as const };
+  return undefined;
+});
 const procurement = computed(() =>
   [
     'arrivals',
@@ -254,6 +282,14 @@ const actions = computed(() =>
           !!record.value &&
           canCancelReceipt(record.value, contract.value?.allowedActions ?? [])
         );
+      if (action === 'WITHDRAW_REQUEST_APPROVAL')
+        return record.value?.canWithdrawApproval === true;
+      if (action === 'RESUBMIT_REQUEST_APPROVAL')
+        return (
+          !historicalRequest.value && record.value?.canResubmitApproval === true
+        );
+      if (action === 'CANCEL_REQUEST' && record.value)
+        return !historicalRequest.value && !requestInApproval(record.value);
       if (action === 'ASSIGN_FULFILLMENT')
         return (
           !!contract.value &&
@@ -374,6 +410,12 @@ function timeText(text: string) {
     : text;
 }
 function display(key: string) {
+  if (request.value && record.value && key === 'status')
+    return (
+      requestHistoricalLabel(record.value.historicalApproval) ??
+      requestApprovalLabel(record.value.status, record.value.approvalStage) ??
+      label(record.value.status)
+    );
   if (key === 'transferStatus')
     return transferStatusLabel(record.value?.transferStatus);
   if (key === 'allocationType') return allocationKind(record.value!);
@@ -747,7 +789,16 @@ const mainAction = computed(() => {
 </Descriptions.Item><Descriptions.Item label="订单所属公司">
           {{ company }}
 </Descriptions.Item><Descriptions.Item label="当前状态">
-          <ProcurementStatusBadge v-if="procurement" :status="record.status" />
+          <Tag
+            v-if="request && (historicalRequest || requestInApproval(record))"
+            :color="requestInApproval(record) ? 'processing' : undefined"
+          >
+            {{ display('status') }}
+          </Tag>
+          <ProcurementStatusBadge
+            v-else-if="procurement"
+            :status="record.status"
+          />
           <Tag v-else>{{ label(record.status) }}</Tag>
         </Descriptions.Item>
 </Descriptions><Descriptions
@@ -805,7 +856,7 @@ const mainAction = computed(() => {
       </Space>
       <Alert
         v-if="
-          receipt &&
+          (receipt || request) &&
           typeof record.approvalRemark === 'string' &&
           record.approvalRemark
         "
@@ -814,12 +865,9 @@ const mainAction = computed(() => {
         show-icon
       />
       <DocumentApprovalPanel
-        v-if="receipt && open"
-        :target="{
-          docType: 'CUSTOMER_RECEIPT',
-          contractId: contract.id,
-          id: record.id,
-        }"
+        v-if="approvalTarget && open"
+        :key="request ? `${record.id}:${contract.version}` : record.id"
+        :target="approvalTarget"
         @changed="updated"
       />
       <ReceiptSections
@@ -906,7 +954,7 @@ const mainAction = computed(() => {
         "
         size="small"
       >
-        <template #extra>
+        <template v-if="!historicalRequest" #extra>
           <Button
             type="link"
             @click="
@@ -934,7 +982,10 @@ const mainAction = computed(() => {
           :view="attachments"
           :loading="false"
           :error="attachmentError"
-          :categories="attachments?.uploadCategories ?? []"
+          :categories="
+            historicalRequest ? [] : (attachments?.uploadCategories ?? [])
+          "
+          :read-only="!!historicalRequest"
           :default-category="
             ['receipts', 'refunds'].includes(kind) ? 'RECEIPT' : undefined
           "

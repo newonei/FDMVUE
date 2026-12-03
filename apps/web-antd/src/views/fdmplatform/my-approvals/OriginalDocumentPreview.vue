@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { PurchaseRequestApprovalDocument } from '#/api/fdmplatform/document-approval';
 import type { MyApprovalRow } from '#/api/fdmplatform/my-approvals';
 
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue';
@@ -8,17 +9,25 @@ import { downloadFileFromBlobPart } from '@vben/utils';
 import { Alert, Button, Spin } from 'ant-design-vue';
 
 import {
+  downloadPurchaseRequestApprovalFile,
   downloadReceiptApprovalFile,
+  getPurchaseRequestApprovalDocument,
+  getPurchaseRequestApprovalFiles,
   getReceiptApprovalDocument,
   getReceiptApprovalFiles,
 } from '#/api/fdmplatform/document-approval';
 
 import FilePreviewButton from '../components/FilePreviewButton.vue';
-import { errorText, money, receiptStatusLabel } from '../data';
+import { errorText, label, money, receiptStatusLabel } from '../data';
 import { formatTemporalField } from '../date-display';
+import {
+  requestApprovalLabel,
+  requestHistoricalLabel,
+} from '../purchase/request-approval';
 
 const props = defineProps<{
-  target: Pick<MyApprovalRow, 'approvalId' | 'id'>;
+  target: Partial<Pick<MyApprovalRow, 'docType'>> &
+    Pick<MyApprovalRow, 'approvalId' | 'id'>;
 }>();
 
 interface PreviewFile {
@@ -29,6 +38,8 @@ interface PreviewFile {
 
 interface PreviewDocument {
   fields: [string, unknown][];
+  items?: PurchaseRequestApprovalDocument['items'];
+  currency?: string;
   readFiles: () => Promise<PreviewFile[]>;
 }
 
@@ -49,8 +60,44 @@ function display(value: unknown) {
 
 async function readDocument({
   approvalId,
+  docType,
   id,
 }: typeof props.target): Promise<PreviewDocument> {
+  if (docType === 'PURCHASE_REQUEST') {
+    const request = await getPurchaseRequestApprovalDocument(approvalId);
+    if (request.id !== id) throw new Error('采购申请原单与审批记录不匹配');
+    const status =
+      requestHistoricalLabel(request.historicalApproval) ??
+      requestApprovalLabel(request.status) ??
+      label(request.status);
+    const fields: PreviewDocument['fields'] = [
+      ['采购申请单号', request.docNo],
+      ['申请主题', request.name],
+      ['关联合同', request.contractName || request.contractCode],
+      ['客户', request.customerName],
+      ['申请状态', status],
+      ['审批参考金额', money(request.amount, request.currency, '—')],
+      ['申请说明', request.remark],
+    ];
+    if (request.historicalApproval)
+      fields.push([
+        '办理说明',
+        '审批结果保留于历史档案，采购派单和转采购单入口仍禁用。',
+      ]);
+    return {
+      fields,
+      items: request.items,
+      currency: request.currency,
+      async readFiles() {
+        const { items } = await getPurchaseRequestApprovalFiles(approvalId);
+        return items.map(({ id, name }) => ({
+          key: id,
+          name,
+          read: () => downloadPurchaseRequestApprovalFile(approvalId, id),
+        }));
+      },
+    };
+  }
   const receipt = await getReceiptApprovalDocument(approvalId);
   if (receipt.id !== id) throw new Error('回款原单与审批记录不匹配');
   return {
@@ -160,6 +207,50 @@ onBeforeUnmount(() => sequence++);
         </div>
       </dl>
 
+      <section
+        v-if="preview.items?.length"
+        class="source-section"
+        aria-label="采购申请明细"
+      >
+        <h3>采购申请明细</h3>
+        <div class="source-table-scroll">
+          <table class="source-table">
+            <thead>
+              <tr>
+                <th scope="col">产品</th>
+                <th scope="col">规格</th>
+                <th scope="col">数量</th>
+                <th scope="col">预计单价</th>
+                <th scope="col">期望到货日</th>
+                <th scope="col">备注</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in preview.items" :key="item.id">
+                <td>
+                  {{
+                    display(
+                      [item.skuName, item.skuCode].filter(Boolean).join(' · '),
+                    )
+                  }}
+                </td>
+                <td>{{ display(item.specification || item.model) }}</td>
+                <td>{{ display(item.quantity) }} {{ item.unit }}</td>
+                <td>{{ money(item.unitPrice, preview.currency, '—') }}</td>
+                <td>
+                  {{
+                    display(
+                      formatTemporalField('requiredDate', item.requiredDate),
+                    )
+                  }}
+                </td>
+                <td>{{ display(item.remark) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="source-section" aria-label="原单附件">
         <h3>原单附件</h3>
         <div v-if="loadingFiles" class="source-loading" role="status">
@@ -221,6 +312,23 @@ onBeforeUnmount(() => sequence++);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   gap: 12px;
   margin: 0;
+}
+
+.source-table-scroll {
+  overflow: auto;
+}
+
+.source-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+}
+
+.source-table th,
+.source-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid hsl(var(--border));
 }
 
 .source-fields > div {

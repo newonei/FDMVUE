@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   contract: vi.fn(),
   submit: vi.fn(),
+  previewApproval: vi.fn(),
   definition: vi.fn(),
   scroll: vi.fn(),
 }));
@@ -30,6 +31,39 @@ vi.mock('#/api/fdmplatform', () => ({
 }));
 vi.mock('#/api/fdmplatform/stock', () => ({
   getContractStockPools: vi.fn().mockResolvedValue({ pools: [] }),
+}));
+vi.mock('#/api/fdmplatform/document-approval', () => ({
+  previewContractDocumentApproval: mocks.previewApproval,
+}));
+vi.mock('./DocumentApprovalCustomizationControl.vue', () => ({
+  default: defineComponent({
+    props: { preview: { type: Function, required: true } },
+    emits: ['update:modelValue'],
+    setup:
+      (props, { emit }) =>
+      () =>
+        h(
+          'button',
+          {
+            'data-edit-approval': true,
+            onClick: async () => {
+              if (!(await props.preview())) return;
+              emit('update:modelValue', {
+                baselineToken: 'purchase-request-route',
+                additionalNodes: [
+                  {
+                    actionType: 'AND',
+                    afterIndex: 1,
+                    name: '成本复核',
+                    userIds: [12],
+                  },
+                ],
+              });
+            },
+          },
+          '编辑审批流程',
+        ),
+  }),
 }));
 vi.mock('#/api/fdmplatform/submissions', () => ({
   contractActionWithAttachments: mocks.submit,
@@ -240,6 +274,74 @@ afterEach(() => {
 });
 
 describe('办理表单纠错与内容保护', () => {
+  it('从当前采购申请表单计算预览，再随附件提交本单新增的审批节点', async () => {
+    mocks.previewApproval.mockResolvedValueOnce({
+      baselineToken: 'purchase-request-route',
+    });
+    mocks.definition.mockReturnValueOnce({
+      ...definition(),
+      action: 'CREATE_REQUEST',
+    });
+    mocks.contract.mockResolvedValueOnce({
+      id: 'contract',
+      version: 2,
+      code: 'HT-1',
+      allowedActions: ['CREATE_REQUEST'],
+    });
+    mocks.submit.mockResolvedValueOnce({ id: 'contract', version: 3 });
+    const { host } = mount(DocumentAction, {
+      action: 'CREATE_REQUEST',
+      contractId: 'contract',
+      kind: 'requests',
+      open: true,
+    });
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-edit-approval]')).toBeTruthy(),
+    );
+    click(host, '[data-edit-approval]');
+    expect(mocks.previewApproval).not.toHaveBeenCalled();
+    await fill(host, '金额', '12');
+    await fill(host, '用途', '辅料');
+    click(host, '[data-edit-approval]');
+    await vi.waitFor(() =>
+      expect(mocks.previewApproval).toHaveBeenCalledExactlyOnceWith(
+        'contract',
+        {
+          action: 'CREATE_REQUEST',
+          expectedVersion: 2,
+          payload: { amount: '12', remark: '辅料' },
+        },
+      ),
+    );
+    click(host, '[data-attach]');
+    await nextTick();
+    click(host, '[data-submit]');
+    await vi.waitFor(() =>
+      expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+        'contract',
+        'CREATE_REQUEST',
+        2,
+        'experience-operation',
+        {
+          amount: '12',
+          remark: '辅料',
+          approvalCustomization: {
+            baselineToken: 'purchase-request-route',
+            additionalNodes: [
+              {
+                actionType: 'AND',
+                afterIndex: 1,
+                name: '成本复核',
+                userIds: [12],
+              },
+            ],
+          },
+        },
+        [expect.objectContaining({ name: '附件.pdf' })],
+      ),
+    );
+  });
+
   it('shows every missing header and line field together, focuses the first and clears corrected fields in place', async () => {
     const submit = vi.fn();
     const view = mount(ActionDialog, {

@@ -44,6 +44,7 @@ export const stageLabels: Record<ContractBoardStage, string> = {
 };
 export const waitingLabels: Record<ContractBoardWaiting, string> = {
   CLAIM: '等采购接单',
+  REQUEST_APPROVAL: '等采购申请审批',
   QUOTE: '等报价',
   ORDER: '等下单',
   PRODUCTION: '等工厂生产',
@@ -119,6 +120,7 @@ export function progressText(
     const buyer =
       row.waiting &&
       row.waiting !== 'CLAIM' &&
+      row.waiting !== 'REQUEST_APPROVAL' &&
       row.buyers.length > 0 &&
       buyerName
         ? `（${row.buyers.map((id) => buyerName(id)).join('、')}）`

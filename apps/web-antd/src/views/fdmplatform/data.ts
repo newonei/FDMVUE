@@ -14,6 +14,7 @@ import {
   requestPrefillLines,
 } from './products/feedback-model';
 import { contractLineAmount, currencyOptions } from './products/model';
+import { requestCanExecute } from './purchase/request-approval';
 import { salesChannelOf } from './sales-channel';
 
 export interface Option {
@@ -214,6 +215,8 @@ export const statusLabels: Record<string, string> = {
   CHANGE_CONTRACT_COMPANY: '更正合同主体',
   CORRECT_CONTRACT_ITEM_SPEC: '更正合同明细规格',
   CREATE_REQUEST: '创建采购申请',
+  WITHDRAW_REQUEST_APPROVAL: '撤回审批',
+  RESUBMIT_REQUEST_APPROVAL: '重新提交审批',
   ASSIGN_FULFILLMENT: '分派采购任务',
   TRANSFER_ASSIGNMENT: '转派任务',
   CREATE_QUOTE: '登记报价',
@@ -439,7 +442,14 @@ export function contractActions(
     label: requestLabel(request),
     value: request.id,
   }));
-  const requestItems = (contract.requests ?? []).flatMap((request) =>
+  const executableRequests = (contract.requests ?? []).filter((request) =>
+    requestCanExecute(request),
+  );
+  const executableRequestOptions = executableRequests.map((request) => ({
+    label: requestLabel(request),
+    value: request.id,
+  }));
+  const requestItems = executableRequests.flatMap((request) =>
     rows(request.items).map((item) => ({
       ...item,
       name: `${requestLabel(request)} / ${contract.items.find((line) => line.id === item.contractItemId)?.skuName ?? '产品明细'}`,
@@ -492,12 +502,27 @@ export function contractActions(
         '取消未形成执行承诺的申请；已有生效或下单等约束由服务端检查，历史记录保留。',
       fields: [selectField('requestId', '采购申请', requestOptions)],
     },
+    WITHDRAW_REQUEST_APPROVAL: {
+      action: 'WITHDRAW_REQUEST_APPROVAL',
+      title: '撤回采购申请审批',
+      description: '撤回钉钉审批并将采购申请退回草稿。',
+      fields: [
+        selectField('requestId', '采购申请', requestOptions),
+        field('reason', '撤回原因', 'textarea'),
+      ],
+    },
+    RESUBMIT_REQUEST_APPROVAL: {
+      action: 'RESUBMIT_REQUEST_APPROVAL',
+      title: '重新提交采购申请审批',
+      description: '提交原采购申请，审批通过后进入采购分派。',
+      fields: [selectField('requestId', '采购申请', requestOptions)],
+    },
     CREATE_REQUEST: {
       action: 'CREATE_REQUEST',
       requestExcessHint: (lines) => requestExcessHint(contract, lines),
       title: '新建采购申请',
       description:
-        '已带入合同中尚未申请的产品明细，可删减或调整数量；同一明细允许超量申请。申请不会自动扩大合同数量。',
+        '已带入合同中尚未申请的产品明细，可删减或调整数量；同一明细允许超量申请。申请不会自动扩大合同数量。按规则需要审批的申请通过后进入采购分派。',
       initialValues: { items: requestPrefillLines(contract) },
       fields: [
         field('name', '申请主题', undefined, {
@@ -536,7 +561,7 @@ export function contractActions(
       description:
         '同一申请明细可以分配库存与外采；累计分配不能超过申请数量。需要自家工厂生产时，开采购单并选自家工厂作为供应商。',
       fields: [
-        selectField('requestId', '采购申请', requestOptions),
+        selectField('requestId', '采购申请', executableRequestOptions),
         selectField('requestItemId', '申请明细', options(requestItems)),
         selectField(
           'method',
@@ -595,7 +620,7 @@ export function contractActions(
         selectField('id', '修订已有方案（新建留空）', planOptions, {
           required: false,
         }),
-        selectField('requestId', '来源采购申请', requestOptions),
+        selectField('requestId', '来源采购申请', executableRequestOptions),
         field('name', '方案名称'),
         field('sharedConditions', '共同起订量 / 运费 / 交期约束', 'textarea', {
           required: false,

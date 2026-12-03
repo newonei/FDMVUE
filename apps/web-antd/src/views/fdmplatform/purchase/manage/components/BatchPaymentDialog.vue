@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BatchOrder, BatchPaymentForm } from '../batch-model';
 
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type { ProcurementSetting } from '#/api/fdmplatform/procurement';
 
 import { computed, ref, watch } from 'vue';
@@ -20,10 +21,12 @@ import { listCashPostingMatches } from '#/api/fdmcaiwu/bank-account';
 import { getProcurementSettings } from '#/api/fdmplatform/procurement';
 import {
   getProcurementFinanceSummary,
+  previewNewProcurementFinanceApproval,
   registerOrderPayment,
 } from '#/api/fdmplatform/procurement-finance';
 import PostingMatchField from '#/views/fdmcaiwu/bank-account/modules/posting-match-field.vue';
 
+import DocumentApprovalCustomizationControl from '../../../components/DocumentApprovalCustomizationControl.vue';
 import { errorText } from '../../../data';
 import PaymentCashAccountField from '../../../finance/procurement/components/PaymentCashAccountField.vue';
 import {
@@ -52,6 +55,10 @@ const amounts = ref<Record<string, string | undefined>>({});
 const form = ref<BatchPaymentForm>({});
 const loading = ref(false);
 const saving = ref(false);
+const approvalOpen = ref(false);
+const approvalCustomizations = ref<
+  Record<string, ApprovalCustomization | undefined>
+>({});
 const error = ref('');
 const results = ref<string[]>([]);
 /** 已登记成功的采购单：再点提交只补失败的那几张 */
@@ -82,6 +89,8 @@ watch(
     batchNo = batchPaymentNo(today);
     error.value = '';
     results.value = [];
+    approvalOpen.value = false;
+    approvalCustomizations.value = {};
     finished.value = new Set();
     attempts.clear();
     form.value = {
@@ -141,7 +150,30 @@ function matchJournal(orderKey: string, entryId?: null | number) {
   form.value.journalMatches[orderKey] = entryId ?? undefined;
 }
 
+function previewApproval(order: BatchOrder) {
+  error.value = batchPaymentProblem(
+    form.value,
+    amounts.value,
+    available.value,
+    today,
+  );
+  if (error.value) return;
+  const entry = batchPaymentInputs(
+    [order],
+    amounts.value,
+    form.value,
+    batchNo,
+  )[0];
+  if (!entry) return;
+  return previewNewProcurementFinanceApproval('PAYMENT', {
+    ...entry.input,
+    contractId: entry.input.contractId || undefined,
+    sourceType: 'PURCHASE_ORDER',
+  });
+}
+
 async function submit() {
+  if (saving.value || approvalOpen.value) return;
   error.value = batchPaymentProblem(
     form.value,
     amounts.value,
@@ -191,10 +223,11 @@ async function submit() {
   for (const { order, input } of pending) {
     try {
       // 幂等键按采购单区分：中途失败后再点提交，已登记的不会重复
-      const record = await registerOrderPayment(
-        input,
-        `${base}:${order.key}:${attempts.get(order.key) ?? 0}`,
-      );
+      const key = `${base}:${order.key}:${attempts.get(order.key) ?? 0}`;
+      const customization = approvalCustomizations.value[order.key];
+      const record = customization
+        ? await registerOrderPayment(input, key, 'SUBMIT', [], customization)
+        : await registerOrderPayment(input, key);
       created += 1;
       finished.value.add(order.key);
       results.value.push(`${order.label}：${paymentSavedMessage(record)}`);
@@ -214,7 +247,8 @@ async function submit() {
     title="集中付款"
     width="880px"
     :mask-closable="false"
-    @cancel="emit('close')"
+    :keyboard="!approvalOpen"
+    @cancel="!approvalOpen && emit('close')"
   >
     <div class="batch">
       <Alert
@@ -319,6 +353,17 @@ async function submit() {
                 :value="form.journalMatches?.[order.key]"
                 direction="EXPENSE"
                 @update:value="(id) => matchJournal(order.key, id)"
+              />
+              <DocumentApprovalCustomizationControl
+                v-if="
+                  open &&
+                  !finished.has(order.key) &&
+                  new BigNumber(amounts[order.key] ?? 0).gt(0)
+                "
+                v-model="approvalCustomizations[order.key]"
+                :disabled="loading || saving"
+                :preview="() => previewApproval(order)"
+                @visibility-change="approvalOpen = $event"
               />
             </td>
           </tr>

@@ -34,6 +34,7 @@ import {
   getDirectory,
   getMasterData,
 } from '#/api/fdmplatform';
+import { previewContractDocumentApproval } from '#/api/fdmplatform/document-approval';
 import {
   deleteReceiptDraft,
   getReceiptDrafts,
@@ -144,6 +145,39 @@ const decorated = computed(() => {
     initialValues: activeDraft.value
       ? { ...base.initialValues, ...activeDraft.value.values }
       : base.initialValues,
+  };
+});
+const approvalEditor = computed(() => {
+  const current = contract.value;
+  const action = props.action;
+  if (
+    !current ||
+    !action ||
+    ![
+      'CONFIRM_RECEIPT',
+      'CREATE_REQUEST',
+      'RESUBMIT_REQUEST_APPROVAL',
+    ].includes(action)
+  )
+    return undefined;
+  return {
+    existing(payload: Record<string, unknown>) {
+      if (action === 'RESUBMIT_REQUEST_APPROVAL')
+        return current.requests?.find(
+          (record) => record.id === payload.requestId,
+        )?.approvalCustomization;
+      if (action === 'CONFIRM_RECEIPT')
+        return current.finance?.receipts?.find(
+          (record) => record.id === payload.receiptId,
+        )?.approvalCustomization;
+    },
+    preview(payload: Record<string, unknown>) {
+      return previewContractDocumentApproval(current.id, {
+        action,
+        expectedVersion: current.version,
+        payload,
+      });
+    },
   };
 });
 function draftSummary(draft: ReceiptDraft) {
@@ -479,11 +513,19 @@ async function execute(input: Record<string, unknown>, key: string) {
           receipt.id === payload.receiptId &&
           receipt.approvalStage === 'DINGTALK',
       );
-    message.success(
-      pendingReceiptApproval
-        ? '已提交回款审批'
-        : `${definition.value.title}成功`,
-    );
+    const submittedRequest =
+      (action === 'CREATE_REQUEST' || action === 'RESUBMIT_REQUEST_APPROVAL') &&
+      latest.requests?.some(
+        (request) =>
+          request.status === 'SUBMITTED' &&
+          (action === 'RESUBMIT_REQUEST_APPROVAL'
+            ? request.id === payload.requestId
+            : !current.requests?.some((entry) => entry.id === request.id)),
+      );
+    let successMessage = `${definition.value.title}成功`;
+    if (pendingReceiptApproval) successMessage = '已提交回款审批';
+    else if (submittedRequest) successMessage = '已提交采购申请审批';
+    message.success(successMessage);
     finishClose();
   } catch (error) {
     if (run === sequence) pageError.value = errorText(error);
@@ -539,6 +581,7 @@ async function execute(input: Record<string, unknown>, key: string) {
 </Modal><ActionDialog
     :open="open && actionOpen"
     :definition="decorated"
+    :approval="approvalEditor"
     :saving="saving || attachmentBusy"
     :error="pageError"
     :evidence-ready="draftFiles.length > 0"

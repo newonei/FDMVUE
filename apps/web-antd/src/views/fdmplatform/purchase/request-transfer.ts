@@ -3,6 +3,7 @@ import type { BusinessRecord, Contract } from '#/api/fdmplatform';
 import BigNumber from 'bignumber.js';
 
 import { rows } from '../data';
+import { requestCanExecute } from './request-approval';
 
 export const transferStatusOptions = [
   { value: 'PENDING', label: '待转采购' },
@@ -41,7 +42,7 @@ export function transferableRequestLines(contract: Contract, sourceId: string) {
   const request = contract.requests?.find(
     (entry) => entry.id === (assignment?.requestId ?? sourceId),
   );
-  if (!request || request.status === 'CANCELLED') return [];
+  if (!request || !requestCanExecute(request)) return [];
   if (
     assignment &&
     (assignment.status === 'CANCELLED' || assignment.method !== 'BUY')

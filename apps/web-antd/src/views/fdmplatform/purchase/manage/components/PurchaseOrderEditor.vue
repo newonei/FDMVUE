@@ -9,6 +9,10 @@ import type {
   MasterRecord,
 } from '#/api/fdmplatform';
 import type {
+  ApprovalCustomization,
+  DocumentApprovalPreview,
+} from '#/api/fdmplatform/document-approval';
+import type {
   CreatedProcurementOrders,
   ProcurementProductSnapshot,
 } from '#/api/fdmplatform/procurement';
@@ -43,10 +47,12 @@ import {
   getProcurementOrder,
   getProcurementSettings,
   getReceiveFactories,
+  previewProcurementOrderApproval,
   updateProcurementOrder,
 } from '#/api/fdmplatform/procurement';
 import { getProducts } from '#/api/fdmplatform/products';
 
+import DocumentApprovalEditor from '../../../components/DocumentApprovalEditor.vue';
 import {
   clampWidth,
   defaultSetting,
@@ -369,6 +375,16 @@ const factories = ref<{ label: string; value: number }[]>([]);
 const saving = ref(false);
 const error = ref('');
 const submitted = ref(false);
+const approvalCustomization = ref<ApprovalCustomization>();
+const approvalCustomizationUpdated = ref(false);
+const approvalEditorOpen = ref(false);
+const approvalPreview = ref<DocumentApprovalPreview | null>();
+const approvalPreviewLoading = ref(false);
+const approvalPreviewError = ref('');
+const initiatorId = computed(
+  () => Number(user?.userInfo?.id ?? user?.userInfo?.userId) || undefined,
+);
+let approvalPreviewRun = 0;
 const sourceRequestId = ref<string>();
 const draftRequestProducts = ref<
   {
@@ -809,6 +825,7 @@ async function copyOrder(
     ),
   ];
   rows.value = copied.rows.length > 0 ? copied.rows : [emptyRow(key())];
+  if (edit) approvalCustomization.value = view.order.approvalCustomization;
   if (edit && typeof view.order.requestId === 'string')
     sourceRequestId.value = view.order.requestId;
   const currentContract = contract.value;
@@ -880,10 +897,13 @@ async function copyOrder(
 watch(
   () => props.open,
   async (open) => {
+    closeApprovalEditor();
     if (!open) return;
     idempotencyKey = crypto.randomUUID();
     submitted.value = false;
     error.value = '';
+    approvalCustomization.value = undefined;
+    approvalCustomizationUpdated.value = false;
     contract.value = undefined;
     contractReviewOpen.value = false;
     auxiliaryOpen.value = false;
@@ -939,22 +959,62 @@ watch(
 );
 
 function close() {
-  if (!saving.value) emit('close');
+  if (!saving.value && !approvalEditorOpen.value) emit('close');
 }
-/** 新建先保存草稿；编辑草稿时可以提交审核。 */
-async function save(submit = false) {
-  if (saving.value) return;
+function canUseForm() {
   submitted.value = true;
-  if (errors.value.sheet || Object.keys(errors.value.lines).length > 0) return;
+  if (errors.value.sheet || Object.keys(errors.value.lines).length > 0)
+    return false;
   if (props.editOf && splits.value.length > 1) {
     error.value =
       '修改采购单不能拆成多张，明细须是同一个供应商；别的供应商请另开采购单';
-    return;
+    return false;
   }
-  saving.value = true;
   error.value = '';
+  return true;
+}
+
+function closeApprovalEditor() {
+  approvalPreviewRun++;
+  approvalEditorOpen.value = false;
+  approvalPreviewLoading.value = false;
+}
+
+function saveApprovalCustomization(value: ApprovalCustomization | undefined) {
+  approvalCustomization.value = value;
+  approvalCustomizationUpdated.value = true;
+  closeApprovalEditor();
+}
+
+async function openApprovalEditor() {
+  if (saving.value || approvalEditorOpen.value || !canUseForm()) return;
+  const run = ++approvalPreviewRun;
+  approvalPreview.value = undefined;
+  approvalPreviewError.value = '';
+  approvalPreviewLoading.value = true;
+  approvalEditorOpen.value = true;
+  const payload = entryPayload(rows.value, header.value, idempotencyKey);
+  if (!props.editOf) payload.requestId = sourceRequestId.value;
+  try {
+    const value = await previewProcurementOrderApproval(payload, props.editOf);
+    if (run === approvalPreviewRun) approvalPreview.value = value ?? null;
+  } catch (error_) {
+    if (run === approvalPreviewRun)
+      approvalPreviewError.value = errorText(error_);
+  } finally {
+    if (run === approvalPreviewRun) approvalPreviewLoading.value = false;
+  }
+}
+
+/** 新建先保存草稿；编辑草稿时可以提交审核。 */
+async function save(submit = false) {
+  if (saving.value || approvalEditorOpen.value || !canUseForm()) return;
+  saving.value = true;
   try {
     const payload = entryPayload(rows.value, header.value, idempotencyKey);
+    if (approvalCustomizationUpdated.value && approvalCustomization.value) {
+      payload.approvalCustomization = approvalCustomization.value;
+    }
     if (props.editOf) {
       const saved = await updateProcurementOrder(
         props.editOf.contractId,
@@ -999,7 +1059,7 @@ async function save(submit = false) {
     width="min(1320px, 96vw)"
     :mask-closable="false"
     :closable="!saving"
-    :keyboard="!saving"
+    :keyboard="!saving && !approvalEditorOpen"
     @cancel="close"
   >
     <div class="entry">
@@ -1506,6 +1566,20 @@ async function save(submit = false) {
           </span>
         </p>
       </section>
+      <section class="entry-approval" aria-label="审批流程">
+        <div>
+          <strong>审批流程</strong>
+          <span
+            v-if="approvalCustomization?.additionalNodes.length"
+            class="muted"
+          >
+            本单新增 {{ approvalCustomization.additionalNodes.length }} 个节点
+          </span>
+        </div>
+        <Button :disabled="saving" @click="openApprovalEditor">
+          编辑审批流程
+        </Button>
+      </section>
     </div>
     <template #footer>
       <Button :disabled="saving" @click="close">取消</Button>
@@ -1520,6 +1594,17 @@ async function save(submit = false) {
       </Button>
     </template>
   </Modal>
+  <DocumentApprovalEditor
+    v-if="approvalEditorOpen"
+    :open="open"
+    :customization="approvalCustomization"
+    :initiator-id="initiatorId"
+    :loading="approvalPreviewLoading"
+    :preview="approvalPreview"
+    :preview-error="approvalPreviewError"
+    @close="closeApprovalEditor"
+    @save="saveApprovalCustomization"
+  />
   <Modal
     v-if="contract && contractReviewOpen"
     :open="open"
@@ -1610,6 +1695,20 @@ async function save(submit = false) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 16px;
+}
+
+.entry-approval,
+.entry-approval > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.entry-approval {
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px solid hsl(var(--border));
 }
 
 .field {

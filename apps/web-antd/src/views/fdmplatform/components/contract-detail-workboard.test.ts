@@ -24,6 +24,7 @@ import ContractDetail from './ContractDetail.vue';
 
 const mocks = vi.hoisted(() => ({
   activate: vi.fn(),
+  previewApproval: vi.fn(),
   aiCheckResult: vi.fn<typeof getAiCheckResult>(),
   attachments: vi.fn(),
   relatedDocs: vi.fn(),
@@ -56,6 +57,35 @@ vi.mock('#/api/fdmplatform', () => ({
 }));
 vi.mock('#/api/fdmplatform/contract-files', () => ({
   getContractFiles: mocks.attachments,
+}));
+vi.mock('#/api/fdmplatform/document-approval', () => ({
+  previewContractDocumentApproval: mocks.previewApproval,
+}));
+vi.mock('./DocumentApprovalCustomizationControl.vue', () => ({
+  default: defineComponent({
+    emits: ['update:modelValue'],
+    setup:
+      (_, { emit }) =>
+      () =>
+        h(
+          'button',
+          {
+            onClick: () =>
+              emit('update:modelValue', {
+                baselineToken: 'contract-route',
+                additionalNodes: [
+                  {
+                    actionType: 'AND',
+                    afterIndex: 1,
+                    name: '成本复核',
+                    userIds: [12],
+                  },
+                ],
+              }),
+          },
+          '应用新增审批节点',
+        ),
+  }),
 }));
 vi.mock('#/api/fdmplatform/contract-progress', () => ({
   getContractRelatedSummary: mocks.summary,
@@ -353,10 +383,15 @@ vi.mock('ant-design-vue', () => {
     Card: block,
     Input: { TextArea: block },
     Modal: defineComponent({
-      props: { open: Boolean },
+      props: { open: Boolean, okText: { type: String, default: undefined } },
+      emits: ['ok'],
       setup: (props, ctx) => () =>
         props.open
-          ? h('div', { 'data-modal': true }, ctx.slots.default?.())
+          ? h('div', { 'data-modal': true }, [
+              ctx.slots.default?.(),
+              props.okText &&
+                h('button', { onClick: () => ctx.emit('ok') }, props.okText),
+            ])
           : null,
     }),
     Descriptions: Object.assign(block, { Item: block }),
@@ -545,6 +580,7 @@ async function mountDetail() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.previewApproval.mockResolvedValue(null);
   mocks.aiCheckResult.mockImplementation(async (docType, docId) => ({
     docId,
     docType,
@@ -835,7 +871,7 @@ describe('contractDetail workboard integration', () => {
     };
     await nextTick();
     button(host, '合同生效').click();
-    await nextTick();
+    await vi.waitFor(() => expect(mocks.activate).toHaveBeenCalledOnce());
     expect(button(host, '合同生效').disabled).toBe(true);
     expect(button(host, '编辑').disabled).toBe(true);
     expect(button(host, '刷新合同').disabled).toBe(true);
@@ -848,6 +884,56 @@ describe('contractDetail workboard integration', () => {
     finish({ ...contract(), version: 2 });
     await vi.waitFor(() =>
       expect(button(host, '刷新合同').disabled).toBe(false),
+    );
+  });
+
+  it('previews configured contract approval and submits the document-only additions', async () => {
+    mocks.previewApproval.mockResolvedValueOnce({
+      baselineToken: 'contract-route',
+    });
+    const { host, props } = await mountDetail();
+    props.contract = {
+      ...contract(),
+      status: 'DRAFT',
+      allowedActions: ['CONFIRM_CONTRACT'],
+    };
+    await nextTick();
+    button(host, '合同生效').click();
+    await vi.waitFor(() =>
+      expect(button(host, '应用新增审批节点')).toBeTruthy(),
+    );
+    expect(mocks.previewApproval).toHaveBeenCalledExactlyOnceWith(
+      'contract-1',
+      {
+        action: 'CONFIRM_CONTRACT',
+        expectedVersion: 1,
+        payload: {},
+      },
+    );
+    expect(mocks.activate).not.toHaveBeenCalled();
+    button(host, '应用新增审批节点').click();
+    await nextTick();
+    button(host, '提交合同审批').click();
+    await vi.waitFor(() =>
+      expect(mocks.activate).toHaveBeenCalledExactlyOnceWith(
+        'contract-1',
+        'CONFIRM_CONTRACT',
+        1,
+        expect.any(String),
+        {
+          approvalCustomization: {
+            baselineToken: 'contract-route',
+            additionalNodes: [
+              {
+                actionType: 'AND',
+                afterIndex: 1,
+                name: '成本复核',
+                userIds: [12],
+              },
+            ],
+          },
+        },
+      ),
     );
   });
 

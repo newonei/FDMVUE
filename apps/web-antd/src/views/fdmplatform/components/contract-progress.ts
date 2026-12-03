@@ -7,6 +7,10 @@ import { rows } from '../data';
 import { nativeMoney } from '../documents/migration-display';
 import { shipmentKind } from '../documents/model';
 import {
+  isHistoricalRequest,
+  requestInApproval,
+} from '../purchase/request-approval';
+import {
   invoiceFinanceDescription,
   receiptFinanceDescription,
   receiptStatusDescription,
@@ -30,7 +34,17 @@ export function contractItemProgress(contract: Contract | undefined) {
     let requested = new BigNumber(0);
     let requestsKnown = Array.isArray(contract?.requests);
     for (const request of contract?.requests ?? []) {
-      if (request.status === 'CANCELLED') continue;
+      if (
+        isHistoricalRequest(request) ||
+        request.status === 'CANCELLED' ||
+        requestInApproval(request)
+      )
+        continue;
+      if (
+        request.status === 'DRAFT' &&
+        (request.approvalInstanceKey || request.canResubmitApproval === true)
+      )
+        continue;
       if (request.status !== 'ACTIVE') requestsKnown = false;
       if (!Array.isArray(request.items)) requestsKnown = false;
       for (const line of rows(request.items)) {

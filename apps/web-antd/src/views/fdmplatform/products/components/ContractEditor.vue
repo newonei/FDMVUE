@@ -12,6 +12,7 @@ import type {
 } from '#/api/fdmplatform';
 import type { ContractBoardRow } from '#/api/fdmplatform/contract-board';
 import type { Customer } from '#/api/fdmplatform/customers';
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type { Product, TaxBasis } from '#/api/fdmplatform/products';
 
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
@@ -61,6 +62,7 @@ import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 
 import { attachmentTime } from '../../components/attachment-preview';
 import { contractAttachmentCategories } from '../../components/contract-files';
+import ContractActivationApproval from '../../components/ContractActivationApproval.vue';
 import CreationAttachments from '../../components/CreationAttachments.vue';
 import FilePreviewButton from '../../components/FilePreviewButton.vue';
 import RemoteMasterSelect from '../../components/RemoteMasterSelect.vue';
@@ -183,6 +185,7 @@ const sample = computed({
 const lines = ref<ContractItem[]>([]);
 const expanded = ref<string[]>([]);
 const saving = ref(false);
+const activationCandidate = ref<Contract>();
 const resolving = ref(false);
 const panelError = ref('');
 const priceNotice = ref('');
@@ -196,6 +199,7 @@ const newCustomerName = ref('');
 const childOpen = computed(
   () =>
     pickerOpen.value ||
+    !!activationCandidate.value ||
     customerEditorOpen.value ||
     configurationOpen.value ||
     companyChange.open,
@@ -681,6 +685,7 @@ watch(
     ++customerSequence;
     clearTimeout(customerTimer);
     pickerOpen.value = false;
+    activationCandidate.value = undefined;
     customerEditorOpen.value = false;
     companyChange.open = false;
     clearLineDrag();
@@ -1133,7 +1138,7 @@ async function save(activate = false) {
         requiredDate: line.requiredDate || null,
       })),
     };
-    let result = props.contract
+    const result = props.contract
       ? await contractActionWithAttachments(
           props.contract.id,
           'UPDATE_CONTRACT',
@@ -1149,20 +1154,8 @@ async function save(activate = false) {
     draftFiles.value = [];
     lineFiles.value = {};
     if (activate && (!props.contract || props.contract.status === 'DRAFT')) {
-      try {
-        result = await contractAction(
-          result.id,
-          'CONFIRM_CONTRACT',
-          result.version,
-          newIdempotencyKey(),
-          {},
-        );
-        message.success('合同已保存并生效，可以继续办理后续业务');
-      } catch (error) {
-        message.warning(
-          `合同草稿已保存，尚未生效：${errorText(error)}。请从详情继续办理合同生效。`,
-        );
-      }
+      activationCandidate.value = result;
+      return;
     }
     if (!activate)
       message.success(
@@ -1174,6 +1167,42 @@ async function save(activate = false) {
     emit('close');
   } catch (error) {
     panelError.value = `${errorText(error)}。当前输入已保留，请核对提示中的产品或单据版本后再保存。`;
+  } finally {
+    saving.value = false;
+  }
+}
+function finishActivation(result: Contract) {
+  activationCandidate.value = undefined;
+  emit('saved', result);
+  emit('close');
+}
+function cancelActivation() {
+  if (activationCandidate.value && !saving.value)
+    finishActivation(activationCandidate.value);
+}
+async function confirmActivation(customization?: ApprovalCustomization) {
+  const draft = activationCandidate.value;
+  if (!draft || saving.value) return;
+  saving.value = true;
+  try {
+    const result = await contractAction(
+      draft.id,
+      'CONFIRM_CONTRACT',
+      draft.version,
+      newIdempotencyKey(),
+      customization ? { approvalCustomization: customization } : {},
+    );
+    message.success(
+      result.approvalStage === 'DINGTALK'
+        ? '合同已提交审批'
+        : '合同已保存并生效，可以继续办理后续业务',
+    );
+    finishActivation(result);
+  } catch (error) {
+    message.warning(
+      `合同草稿已保存，尚未生效：${errorText(error)}。请从详情继续办理合同生效。`,
+    );
+    finishActivation(draft);
   } finally {
     saving.value = false;
   }
@@ -1927,6 +1956,13 @@ async function save(activate = false) {
       </Form.Item>
     </Form>
   </Modal>
+  <ContractActivationApproval
+    v-if="open && activationCandidate"
+    :busy="saving"
+    :contract="activationCandidate"
+    @cancel="cancelActivation"
+    @confirm="confirmActivation"
+  />
   <ContractProductConfigurationModal
     v-if="configurationOpen"
     :open="configurationOpen"

@@ -2,6 +2,7 @@
 import type { ActionDefinition } from '../../../data';
 
 import type { BusinessDocumentFile } from '#/api/fdmplatform/business-documents';
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type {
   ProcurementFinanceFile,
   ProcurementFinanceRecord,
@@ -30,8 +31,10 @@ import {
   deleteProcurementFinanceFile,
   downloadProcurementFinanceFile,
   getProcurementFinance,
+  getProcurementFinanceApprovalPreview,
   getProcurementFinanceFiles,
   getProcurementFinanceSummary,
+  previewNewProcurementFinanceApproval,
   uploadProcurementFinanceFile,
 } from '#/api/fdmplatform/procurement-finance';
 import {
@@ -49,6 +52,7 @@ import ActionDialog from '../../../components/ActionDialog.vue';
 import AttachmentActions from '../../../components/AttachmentActions.vue';
 import AttachmentPreview from '../../../components/AttachmentPreview.vue';
 import CreationAttachments from '../../../components/CreationAttachments.vue';
+import DocumentApprovalCustomizationControl from '../../../components/DocumentApprovalCustomizationControl.vue';
 import DocumentApprovalPanel from '../../../components/DocumentApprovalPanel.vue';
 import { filePreviewKind } from '../../../components/file-preview';
 import FilePreviewButton from '../../../components/FilePreviewButton.vue';
@@ -116,6 +120,13 @@ const attachmentPreview = ref<InstanceType<typeof AttachmentPreview>>();
 const previewingFile = ref('');
 const actionDefinition = ref<ActionDefinition>();
 const actionOpen = ref(false);
+const approvalOpen = ref(false);
+const approvalCustomization = ref<ApprovalCustomization>();
+const approvalRequest = computed(() =>
+  approvalCustomization.value
+    ? { approvalCustomization: approvalCustomization.value }
+    : {},
+);
 const related = ref<{
   context: Record<string, unknown>;
   type: ProcurementFinanceType;
@@ -131,6 +142,7 @@ const paymentEdit = ref<{
 const childOpen = computed(
   () =>
     actionOpen.value ||
+    approvalOpen.value ||
     !!related.value ||
     sourcesOpen.value ||
     reviewOpen.value ||
@@ -172,6 +184,28 @@ const editable = computed(
 const showReimbursementEditor = computed(
   () => editable.value && type.value === 'REIMBURSEMENT',
 );
+const showApprovalEditor = computed(() => {
+  if (type.value === 'REIMBURSEMENT') return showReimbursementEditor.value;
+  const current = record.value;
+  return (
+    type.value === 'PAYMENT' &&
+    !!current &&
+    ['PURCHASE_INVOICE', 'PURCHASE_ORDER'].includes(current.sourceType ?? '') &&
+    current.allowedActions.some(
+      (action) => action === 'SUBMIT' || action === 'CONFIRM',
+    )
+  );
+});
+function previewApproval() {
+  const current = record.value;
+  const payload = reimbursementRef.value?.payload() ?? formRef.value?.payload();
+  if (payload) return previewNewProcurementFinanceApproval(type.value, payload);
+  if (current)
+    return getProcurementFinanceApprovalPreview(
+      current.id,
+      current.allowedActions.includes('SUBMIT') ? 'SUBMIT' : 'CONFIRM',
+    );
+}
 const showDocumentInfo = computed(
   () => !showReimbursementEditor.value || reimbursementInfoOpen.value,
 );
@@ -226,6 +260,7 @@ function close() {
   };
   if (
     draftFiles.value.length + actionFiles.value.length > 0 ||
+    approvalCustomization.value ||
     reimbursementRef.value?.isDirty()
   )
     Modal.confirm({
@@ -302,6 +337,8 @@ watch(
   () => [props.open, props.recordId, props.type],
   () => {
     actionOpen.value = false;
+    approvalOpen.value = false;
+    approvalCustomization.value = undefined;
     related.value = undefined;
     reimbursementInfoOpen.value = false;
     if (props.open) void load();
@@ -327,6 +364,7 @@ async function save(payload: Record<string, unknown>, quiet = false) {
             expectedVersion: record.value.version,
             idempotencyKey: key('UPDATE'),
             payload,
+            ...approvalRequest.value,
           },
           pendingFiles,
         )
@@ -335,12 +373,14 @@ async function save(payload: Record<string, unknown>, quiet = false) {
             type: props.type,
             idempotencyKey: key('CREATE'),
             payload,
+            ...approvalRequest.value,
           },
           pendingFiles,
         );
     if (run !== sequence || !props.open) return undefined;
     draftFiles.value = [];
     record.value = value;
+    approvalCustomization.value = undefined;
     await nextTick();
     reimbursementRef.value?.markSaved();
     operationKeys.delete('UPDATE');
@@ -616,12 +656,17 @@ async function execute(
         expectedVersion: record.value.version,
         idempotencyKey,
         payload,
+        ...(['CONFIRM', 'SUBMIT'].includes(action)
+          ? approvalRequest.value
+          : {}),
       },
       actionFiles.value,
     );
     if (run !== sequence || !props.open) return;
     actionFiles.value = [];
     record.value = value;
+    if (['CONFIRM', 'SUBMIT'].includes(action))
+      approvalCustomization.value = undefined;
     operationKeys.delete(action);
     actionOpen.value = false;
     emit('updated', value);
@@ -1018,6 +1063,14 @@ const drawerTitle = computed(() => {
           type="warning"
           show-icon
           :message="`被退回：${returnReason || '请修改后重新提交。'}`"
+        />
+        <DocumentApprovalCustomizationControl
+          v-if="open && showApprovalEditor"
+          v-model="approvalCustomization"
+          :disabled="busy || childOpen"
+          :existing="record?.approvalCustomization"
+          :preview="previewApproval"
+          @visibility-change="approvalOpen = $event"
         />
         <ReimbursementForm
           v-if="showReimbursementEditor"

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   contract: vi.fn(),
   order: vi.fn(),
   auxiliary: vi.fn(),
+  approvalPreview: vi.fn(),
 }));
 vi.mock('#/api/fdmplatform', () => ({
   newIdempotencyKey: () => 'auxiliary-key',
@@ -42,10 +43,14 @@ vi.mock('#/api/fdmplatform/products', () => ({
 }));
 vi.mock('#/api/fdmplatform/procurement', () => ({
   createProcurementOrder: mocks.create,
+  previewProcurementOrderApproval: mocks.approvalPreview,
   updateProcurementOrder: mocks.update,
   getProcurementSettings: async () => [],
   getReceiveFactories: async () => [],
   getProcurementOrder: mocks.order,
+}));
+vi.mock('#/api/system/user', () => ({
+  getSimpleUserList: async () => [{ id: 3, nickname: '采购主管' }],
 }));
 vi.mock('../../components/RemoteMasterSelect.vue', () => ({
   default: defineComponent({
@@ -69,8 +74,9 @@ vi.mock('ant-design-vue', () => {
   });
   const Input = defineComponent({
     props: {
-      value: { type: [String, Number], default: '' },
+      value: { type: [String, Number, Array], default: '' },
       disabled: Boolean,
+      mode: { type: String, default: undefined },
       options: {
         type: Array as PropType<{ value: number | string }[]>,
         default: () => [],
@@ -84,6 +90,10 @@ vi.mock('ant-design-vue', () => {
         disabled: props.disabled,
         onInput: (event: Event) => {
           const value = (event.target as HTMLInputElement).value;
+          if (props.mode === 'multiple') {
+            ctx.emit('update:value', value ? value.split(',').map(Number) : []);
+            return;
+          }
           const option = props.options.find(
             (item) => String(item.value) === value,
           );
@@ -147,15 +157,27 @@ vi.mock('ant-design-vue', () => {
           : null,
     }),
     Checkbox: Wrap,
+    Drawer: defineComponent({
+      props: { open: Boolean },
+      emits: ['close'],
+      setup: (props, ctx) => () =>
+        props.open
+          ? h('aside', [ctx.slots.default?.(), ctx.slots.footer?.()])
+          : null,
+    }),
     Form: Object.assign(Wrap, { Item: Wrap }),
     Input,
     InputNumber: Input,
     Select: Input,
+    Radio: { Group: Input },
+    Space: Wrap,
+    Spin: Wrap,
     Table: defineComponent({
       props: { dataSource: { type: Array, default: () => [] } },
       setup: (props) => () => h('div', JSON.stringify(props.dataSource)),
     }),
     Textarea: Input,
+    Tag: Wrap,
   };
 });
 const result = { contractId: '', orderId: 'new-order', code: 'CG001' };
@@ -272,6 +294,130 @@ async function pressKey(host: HTMLElement, label: string, key: string) {
 }
 
 describe('采购开单先保存草稿', () => {
+  it('按固定节点之间和末尾插入审批，并仅随当前采购草稿保存增量', async () => {
+    mocks.approvalPreview.mockResolvedValueOnce({
+      baselineToken: 'fixed-route',
+      nodes: [
+        {
+          name: '部门复核',
+          actionType: 'AND',
+          users: [{ name: '负责人甲', userId: 1 }],
+        },
+        {
+          name: '财务复核',
+          actionType: 'OR',
+          users: [{ name: '负责人乙', userId: 2 }],
+        },
+      ],
+      maxAdditionalNodes: 2,
+    });
+    const { host } = await mount();
+    button(host, '编辑审批流程').click();
+    await settle();
+    expect(mocks.approvalPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        supplierId: 'supplier-1',
+        lines: [expect.objectContaining({ quantity: '10' })],
+      }),
+      undefined,
+    );
+
+    const fixed = [...host.querySelectorAll('.flow-card')];
+    expect(
+      fixed.map((card) => card.querySelector('strong')?.textContent),
+    ).toEqual(['部门复核', '财务复核']);
+    expect(fixed.every((card) => !card.querySelector('input, button'))).toBe(
+      true,
+    );
+
+    host
+      .querySelector<HTMLButtonElement>(
+        '[aria-label="在财务复核之后添加审批节点"]',
+      )!
+      .click();
+    await settle();
+    host
+      .querySelector<HTMLButtonElement>(
+        '[aria-label="在部门复核之后添加审批节点"]',
+      )!
+      .click();
+    await settle();
+    expect(button(host, '保存流程').disabled).toBe(true);
+    const names = host.querySelectorAll<HTMLInputElement>(
+      'input[id^="approval-name-"]',
+    );
+    const approvers = host.querySelectorAll<HTMLInputElement>(
+      'input[id^="approval-users-"]',
+    );
+    await fill(names[0]!, ' 交叉核对 ');
+    await fill(names[1]!, '归档复核');
+    await fill(approvers[0]!, '3');
+    await fill(approvers[1]!, '3');
+    button(host, '保存流程').click();
+    await settle();
+
+    expect(host.textContent).toContain('本单新增 2 个节点');
+    expect(mocks.create).not.toHaveBeenCalled();
+    button(host, '保存草稿并完善资料').click();
+    await settle();
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        approvalCustomization: {
+          baselineToken: 'fixed-route',
+          additionalNodes: [
+            {
+              afterIndex: 1,
+              name: '交叉核对',
+              actionType: 'AND',
+              userIds: [3],
+            },
+            {
+              afterIndex: 2,
+              name: '归档复核',
+              actionType: 'AND',
+              userIds: [3],
+            },
+          ],
+        },
+        submit: false,
+      }),
+    );
+  });
+
+  it.each(['无需审批', '预览失败'])(
+    '%s时可清除已存新增节点并提交',
+    async (reason) => {
+      const order = await mocks.order();
+      order.order.approvalCustomization = {
+        baselineToken: 'old-route',
+        additionalNodes: [
+          { afterIndex: 1, name: '附加复核', actionType: 'OR', userIds: [3] },
+        ],
+      };
+      if (reason === '无需审批')
+        mocks.approvalPreview.mockResolvedValueOnce(null);
+      else mocks.approvalPreview.mockRejectedValueOnce(new Error('预览失败'));
+      const { host } = await mount({
+        editOf: { contractId: '', orderId: 'source-order' },
+      });
+      expect(host.textContent).toContain('本单新增 1 个节点');
+      button(host, '编辑审批流程').click();
+      await settle();
+      button(host, '清除本单新增节点').click();
+      await settle();
+      button(host, '提交审核').click();
+      await settle();
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        '',
+        'source-order',
+        expect.objectContaining({
+          approvalCustomization: { baselineToken: '', additionalNodes: [] },
+        }),
+        true,
+      );
+    },
+  );
+
   it('按总价计价时独立保存实物数量和成交金额', async () => {
     const { host } = await mount();
     const input = (label: string) =>

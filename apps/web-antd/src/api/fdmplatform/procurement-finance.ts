@@ -1,4 +1,8 @@
 import type { BusinessDocumentFile, MigrationInfo } from './business-documents';
+import type {
+  ApprovalCustomization,
+  DocumentApprovalPreview,
+} from './document-approval';
 import type { ReimbursementGroup } from './expense';
 import type { BusinessRecord, Decimal, PageResult } from './index';
 import type { PurchaseInvoice } from './procurement';
@@ -152,8 +156,41 @@ export function getProcurementFinance(id: string) {
     `${base}/${encodeURIComponent(id)}`,
   );
 }
+export function previewNewProcurementFinanceApproval(
+  type: ProcurementFinanceType,
+  payload: Record<string, unknown>,
+) {
+  const expenses = payload.expenses;
+  const previewPayload =
+    type === 'REIMBURSEMENT' && Array.isArray(expenses)
+      ? {
+          ...payload,
+          expenses: expenses.map((expense) => {
+            const values = { ...expense };
+            delete values.evidenceFileIndex;
+            delete values.evidenceFileIndexes;
+            return values;
+          }),
+        }
+      : payload;
+  return requestClient.post<DocumentApprovalPreview | null>(
+    `${base}/approval-preview`,
+    { type, payload: previewPayload },
+    { silent: true },
+  );
+}
+export function getProcurementFinanceApprovalPreview(
+  id: string,
+  action: 'CONFIRM' | 'SUBMIT',
+) {
+  return requestClient.get<DocumentApprovalPreview | null>(
+    `${base}/${encodeURIComponent(id)}/approval-preview`,
+    { params: { action }, silent: true },
+  );
+}
 export function createProcurementFinance(
   data: {
+    approvalCustomization?: ApprovalCustomization;
     idempotencyKey: string;
     payload: Record<string, unknown>;
     type: ProcurementFinanceType;
@@ -168,6 +205,7 @@ export function procurementFinanceAction(
   id: string,
   data: {
     action: string;
+    approvalCustomization?: ApprovalCustomization;
     expectedVersion: number;
     idempotencyKey: string;
     payload: Record<string, unknown>;
@@ -200,6 +238,7 @@ export async function registerOrderPayment(
   key: string,
   mode: PaymentRegisterMode = 'SUBMIT',
   files: File[] = [],
+  approvalCustomization?: ApprovalCustomization,
 ) {
   return registerPayment(
     {
@@ -210,6 +249,7 @@ export async function registerOrderPayment(
     key,
     mode,
     files,
+    approvalCustomization,
   );
 }
 async function registerPayment(
@@ -217,9 +257,15 @@ async function registerPayment(
   key: string,
   mode: PaymentRegisterMode,
   files: File[],
+  approvalCustomization?: ApprovalCustomization,
 ) {
   const draft = await createProcurementFinance(
-    { type: 'PAYMENT', idempotencyKey: `${key}:create`, payload },
+    {
+      type: 'PAYMENT',
+      idempotencyKey: `${key}:create`,
+      payload,
+      ...(approvalCustomization ? { approvalCustomization } : {}),
+    },
     files,
   );
   if (draft.status === 'CANCELLED')
@@ -260,12 +306,14 @@ export async function registerInvoicePayment(
   key: string,
   mode: PaymentRegisterMode = 'SUBMIT',
   files: File[] = [],
+  approvalCustomization?: ApprovalCustomization,
 ) {
   return registerPayment(
     { ...input, sourceType: 'PURCHASE_INVOICE' },
     key,
     mode,
     files,
+    approvalCustomization,
   );
 }
 /** 其他付款：不挂采购单（集团内往来款、押金等），币种自选，只记付款事实，不计入任何采购单已付。 */

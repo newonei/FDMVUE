@@ -14,6 +14,7 @@ import {
   CollapsePanel,
   InputNumber,
   message,
+  Modal,
   Select,
   Space,
   Spin,
@@ -23,6 +24,7 @@ import {
 
 import {
   getApprovalConfigs,
+  preparePurchaseRequestTemplate,
   saveApprovalConfigs,
 } from '#/api/fdmplatform/approval-config';
 import { getSimpleDeptList } from '#/api/system/dept';
@@ -39,7 +41,7 @@ defineOptions({ name: 'FdmPlatformApprovalConfig' });
 
 type Option = { label: string; value: number };
 
-const { hasAccessByCodes } = useAccess();
+const { hasAccessByCodes, hasAccessByRoles } = useAccess();
 const canUpdate = computed(() =>
   hasAccessByCodes(['fdmplatform:approval-config:update']),
 );
@@ -54,9 +56,16 @@ const pageError = ref('');
 const loadFailed = ref(false);
 const loading = ref(false);
 const saving = ref(false);
+const templatePrompt = ref(false);
+const preparingTemplate = ref(false);
+const templateError = ref('');
 const savedSnapshot = ref<Record<string, string>>({});
 const canEdit = computed(
-  () => canUpdate.value && !saving.value && !loadFailed.value,
+  () =>
+    canUpdate.value &&
+    !saving.value &&
+    !preparingTemplate.value &&
+    !loadFailed.value,
 );
 const changedConfigs = computed(() =>
   configPayload(configs.value).filter(
@@ -66,6 +75,13 @@ const changedConfigs = computed(() =>
 const hasUnsavedEdits = computed(() => changedConfigs.value.length > 0);
 const activeConfig = computed(() =>
   configs.value.find((config) => config.docType === activeDocType.value),
+);
+const canPrepareTemplate = computed(
+  () =>
+    canUpdate.value &&
+    hasAccessByRoles(['super_admin']) &&
+    activeConfig.value?.docType === 'PURCHASE_REQUEST' &&
+    !activeConfig.value.processCode?.trim(),
 );
 const configOptions = computed(() =>
   configs.value.map((config) => ({
@@ -176,6 +192,40 @@ async function save() {
   }
 }
 
+function openTemplatePrompt() {
+  templateError.value = '';
+  templatePrompt.value = true;
+}
+
+async function prepareTemplate() {
+  const current = activeConfig.value;
+  if (!current || !canPrepareTemplate.value || !canEdit.value || loading.value)
+    return;
+  preparingTemplate.value = true;
+  templateError.value = '';
+  try {
+    const preparedConfigs = await preparePurchaseRequestTemplate();
+    const prepared = preparedConfigs.find(
+      (config) => config.docType === current.docType,
+    );
+    if (!prepared?.processCode)
+      throw new Error('未读取到钉钉模板编码，请刷新配置后核对。');
+    current.processCode = prepared.processCode;
+    const snapshot = savedSnapshot.value[current.docType];
+    if (snapshot) {
+      const saved: ApprovalConfig = JSON.parse(snapshot);
+      saved.processCode = prepared.processCode;
+      savedSnapshot.value[current.docType] = JSON.stringify(saved);
+    }
+    templatePrompt.value = false;
+    message.success('采购申请钉钉模板已准备');
+  } catch (error) {
+    templateError.value = errorText(error);
+  } finally {
+    preparingTemplate.value = false;
+  }
+}
+
 onMounted(load);
 </script>
 
@@ -245,6 +295,15 @@ onMounted(load);
               <span class="muted">
                 钉钉模板 {{ activeConfig.processCode ?? '保存启用时创建' }}
               </span>
+              <Button
+                v-if="canPrepareTemplate"
+                :disabled="!canEdit || loading"
+                :loading="preparingTemplate"
+                size="small"
+                @click="openTemplatePrompt"
+              >
+                准备钉钉模板
+              </Button>
             </Space>
 
             <section aria-label="匹配规则">
@@ -347,6 +406,29 @@ onMounted(load);
       :user-options="userOptions"
       @imported="applyImported"
     />
+    <Modal
+      :open="templatePrompt"
+      :closable="!preparingTemplate"
+      :mask-closable="!preparingTemplate"
+      :keyboard="!preparingTemplate"
+      :cancel-button-props="{ disabled: preparingTemplate }"
+      :ok-button-props="{ disabled: !canPrepareTemplate || loading }"
+      :confirm-loading="preparingTemplate"
+      title="准备采购申请钉钉模板"
+      ok-text="确认准备"
+      @cancel="!preparingTemplate && (templatePrompt = false)"
+      @ok="prepareTemplate"
+    >
+      <p>
+        此操作只在钉钉准备采购申请模板，普通采购申请的审批开关和现有规则保持当前设置。历史补审仍需在合同中逐单确认移交。
+      </p>
+      <Alert
+        v-if="templateError"
+        :message="templateError"
+        type="error"
+        show-icon
+      />
+    </Modal>
   </Page>
 </template>
 

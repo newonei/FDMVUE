@@ -332,6 +332,25 @@ describe('contract main line', () => {
     ).toBe('各环节已完成');
   });
 
+  it('offers the pending request itself while case approval is in progress', () => {
+    const value = contract({
+      requests: [
+        {
+          id: 'waiting-request',
+          status: 'SUBMITTED',
+          approvalStage: 'DINGTALK',
+        },
+      ],
+    });
+    expect(next(value)).toMatchObject({
+      title: '等待采购申请审批',
+      action: {
+        type: 'launch',
+        launch: { kind: 'requests', recordId: 'waiting-request' },
+      },
+    });
+  });
+
   it('routes blocked, terminal and unauthorized contracts without offering actions they cannot run', () => {
     expect(
       next(contract({ blockReasons: ['请指定合同负责人'] })),

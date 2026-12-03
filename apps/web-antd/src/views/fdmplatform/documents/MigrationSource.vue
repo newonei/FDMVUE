@@ -106,4 +106,8 @@ watch(
     :open="sourceOpen"
     @close="sourceOpen = false"
   />
+  <slot
+    v-if="migration?.sourceSystem === 'JINZHI' || archiveAvailable"
+    name="jinzhi"
+  ></slot>
 </template>

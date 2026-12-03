@@ -25,6 +25,7 @@ import {
   inPartner,
   OUT_KIND_LABELS,
 } from '../inventory-center/components/doc-model';
+import { requestApprovalLabel } from '../purchase/request-approval';
 import { linesTitle } from '../purchase/warehouse/model';
 
 /**
@@ -115,15 +116,28 @@ export function businessGroup(
     columns: fields.map(([, title]) => title),
     rows: list.map((row) => {
       const status = text(row.record.status ?? row.status);
+      const approval =
+        kind === 'requests'
+          ? requestApprovalLabel(status, row.record.approvalStage)
+          : undefined;
       const statusLabel =
-        kind === 'receipts' ? receiptStatusLabel(status) : label(status);
+        kind === 'receipts'
+          ? receiptStatusLabel(status)
+          : (approval ?? label(status));
       return {
         id: String(row.id),
         title: documentRowLabel(
           row,
           contractLabel({ name: row.contractName }, definition.title),
         ),
-        cells: fields.map(([key]) => businessCell(row, key)),
+        cells: fields.map(([key]) =>
+          approval &&
+          ['assignmentStatus', 'availableQuantity', 'transferStatus'].includes(
+            key,
+          )
+            ? '—'
+            : businessCell(row, key),
+        ),
         status: status ? statusLabel : '',
         voided: VOID_STATUSES.has(status),
         ref: { source: 'business', kind, row },

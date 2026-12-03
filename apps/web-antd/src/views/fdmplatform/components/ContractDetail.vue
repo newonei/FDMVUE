@@ -19,6 +19,7 @@ import type {
 } from '#/api/fdmplatform';
 import type { ShipmentNote } from '#/api/fdmplatform/business-documents';
 import type { ContractFileListing } from '#/api/fdmplatform/contract-files';
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type { CurrencyConversion } from '#/api/fdmplatform/exchange-rates';
 import type { CreatedProcurementOrders } from '#/api/fdmplatform/procurement';
 import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-finance';
@@ -47,6 +48,7 @@ import {
 
 import {
   contractAction,
+  getContract,
   getContractAudit,
   newIdempotencyKey,
 } from '#/api/fdmplatform';
@@ -86,6 +88,10 @@ import FinanceDocument from '../finance/procurement/components/FinanceDocument.v
 import { contractConfigurationSummary } from '../products/components/contract-product-configuration';
 import ContractEditor from '../products/components/ContractEditor.vue';
 import OrderSubDocMenu from '../purchase/manage/components/OrderSubDocMenu.vue';
+import {
+  requestApprovalLabel,
+  requestHistoricalLabel,
+} from '../purchase/request-approval';
 import { linesTitle } from '../purchase/warehouse/model';
 import {
   contractAiCheckType,
@@ -100,6 +106,7 @@ import { contractItemPipeline } from './contract-progress';
 import { loadContractRelatedDocs } from './contract-related-docs';
 import { contractWorkboard, workboardDocumentRow } from './contract-workboard';
 import { contractQuickActionReason } from './contract-workflow';
+import ContractActivationApproval from './ContractActivationApproval.vue';
 import ContractDocumentDialog from './ContractDocumentDialog.vue';
 import ContractFilesPanel from './ContractFilesPanel.vue';
 import ContractItemSpecCorrection from './ContractItemSpecCorrection.vue';
@@ -109,6 +116,7 @@ import ContractTimeline from './ContractTimeline.vue';
 import ContractWorkboard from './ContractWorkboard.vue';
 import DocumentApprovalPanel from './DocumentApprovalPanel.vue';
 import FilePreviewButton from './FilePreviewButton.vue';
+import JinzhiContinuation from './JinzhiContinuation.vue';
 import LineTable from './LineTable.vue';
 import RecordTable from './RecordTable.vue';
 import SummaryCards from './SummaryCards.vue';
@@ -327,6 +335,7 @@ const childOpen = computed(
     purchaseOrderEntryOpen.value ||
     !!purchaseOrder.value ||
     specCorrectionOpen.value ||
+    activationApprovalOpen.value ||
     activating.value ||
     attachmentBusy.value ||
     !!terminateAction.value,
@@ -358,6 +367,7 @@ const editorOpen = ref(false);
 const completionOpen = ref(false);
 const reimbursementOpen = ref(false);
 const activating = ref(false);
+const activationApprovalOpen = ref(false);
 let activationKey = newIdempotencyKey();
 const attachments = ref<ContractFileListing>();
 const attachmentError = ref('');
@@ -686,6 +696,7 @@ watch(
   () => {
     ++summarySequence;
     activationKey = newIdempotencyKey();
+    activationApprovalOpen.value = false;
     documentsOpen.value = false;
     editorOpen.value = false;
     completionOpen.value = false;
@@ -756,6 +767,9 @@ function openPurchaseOrder(orderId: string) {
   if (!props.contract || childOpen.value) return;
   purchaseOrder.value = { contractId: props.contract.id, orderId };
 }
+function openContinuationTab(tab: 'delivery' | 'finance' | 'purchase') {
+  if (!props.loading && !childOpen.value) activeTab.value = tab;
+}
 function startWork(launch: WorkboardLaunch) {
   if (!props.contract || props.loading || childOpen.value) return;
   try {
@@ -777,13 +791,36 @@ function documentUpdated(value: Contract) {
   void loadRelatedDocs();
   if (activeTab.value === 'audit') void loadAudit();
 }
+let continuationRefreshSequence = 0;
+async function refreshContinuationContract() {
+  const id = props.contract?.id;
+  if (!id || !props.open) return;
+  const run = ++continuationRefreshSequence;
+  try {
+    const latest = await getContract(id);
+    if (
+      run === continuationRefreshSequence &&
+      props.open &&
+      props.contract?.id === id &&
+      latest.version >= props.contract.version
+    )
+      documentUpdated(latest);
+  } catch (error) {
+    if (
+      run === continuationRefreshSequence &&
+      props.open &&
+      props.contract?.id === id
+    )
+      message.warning(`合同资料刷新失败：${errorText(error)}`);
+  }
+}
 function specCorrectionSaved(value: Contract) {
   specCorrectionOpen.value = false;
   if (!props.open || props.contract?.id !== value.id) return;
   documentUpdated(value);
   message.success('规格更正已保存，可在操作记录查看');
 }
-async function activateContract() {
+function activateContract() {
   const current = props.contract;
   if (
     !current ||
@@ -793,6 +830,12 @@ async function activateContract() {
     !current.allowedActions.includes('CONFIRM_CONTRACT')
   )
     return;
+  activationApprovalOpen.value = true;
+}
+async function confirmActivation(customization?: ApprovalCustomization) {
+  const current = props.contract;
+  if (!current || !activationApprovalOpen.value || activating.value) return;
+  activationApprovalOpen.value = false;
   activating.value = true;
   try {
     const result = await contractAction(
@@ -800,7 +843,7 @@ async function activateContract() {
       'CONFIRM_CONTRACT',
       current.version,
       activationKey,
-      {},
+      customization ? { approvalCustomization: customization } : {},
     );
     if (props.contract?.id !== current.id) return;
     activationKey = newIdempotencyKey();
@@ -1313,7 +1356,19 @@ async function download(file: { id: string; name: string }) {
           :migration="contract.migration"
           :block-reasons="contract.blockReasons"
           :native-source="{ kind: 'CONTRACT', nativeId: contract.id }"
-        />
+        >
+          <template #jinzhi>
+            <JinzhiContinuation
+              :key="contract.id"
+              :contract-id="contract.id"
+              :version="contract.version"
+              :disabled="childOpen || loading"
+              @open-order="openPurchaseOrder"
+              @open-tab="openContinuationTab"
+              @refresh="refreshContinuationContract"
+            />
+          </template>
+        </MigrationSource>
         <section class="products-card" aria-label="产品明细">
           <LineTable
             table="contract"
@@ -1492,7 +1547,14 @@ async function download(file: { id: string; name: string }) {
                   }}</span>
                   <span>{{ rows(request.items).length }} 项 · 需求
                     {{ requestDue(request) }}</span>
-                  <span>{{ label(request.assignmentStatus) }}
+                  <span>{{
+                      requestHistoricalLabel(request.historicalApproval) ??
+                      requestApprovalLabel(
+                        request.status,
+                        request.approvalStage,
+                      ) ??
+                      label(request.assignmentStatus)
+                    }}
                     <AiReviewStatus
                       :status="statusFor('PURCHASE_REQUEST', request.id)"
                   /></span>
@@ -2001,7 +2063,14 @@ async function download(file: { id: string; name: string }) {
     :contract="contract"
     @close="documentsOpen = false"
     @updated="documentUpdated"
-  /><ContractEditor
+  />
+  <ContractActivationApproval
+    v-if="activationApprovalOpen && contract"
+    :contract="contract"
+    @cancel="activationApprovalOpen = false"
+    @confirm="confirmActivation"
+  />
+  <ContractEditor
     :open="editorOpen"
     :contract="contract"
     :directory="directory"

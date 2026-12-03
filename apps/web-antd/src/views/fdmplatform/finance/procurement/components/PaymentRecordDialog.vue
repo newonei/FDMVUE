@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PaymentForm } from '../model';
 
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type { ProcurementSetting } from '#/api/fdmplatform/procurement';
 import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-finance';
 
@@ -24,6 +25,7 @@ import { newIdempotencyKey } from '#/api/fdmplatform/idempotency';
 import { getProcurementSettings } from '#/api/fdmplatform/procurement';
 import {
   PaymentRegistrationCancelledError,
+  previewNewProcurementFinanceApproval,
   procurementFinanceAction,
   registerInvoicePayment,
   registerOrderPayment,
@@ -32,6 +34,7 @@ import {
 import PostingMatchField from '#/views/fdmcaiwu/bank-account/modules/posting-match-field.vue';
 
 import CreationAttachments from '../../../components/CreationAttachments.vue';
+import DocumentApprovalCustomizationControl from '../../../components/DocumentApprovalCustomizationControl.vue';
 import { errorText, receiptCurrencyOptions } from '../../../data';
 import { documentLabel } from '../../../document-label';
 import { localDate } from '../../../purchase/quotes/comparison';
@@ -106,6 +109,8 @@ const payerCompanyId = computed(
 );
 const files = ref<File[]>([]);
 const saving = ref(false);
+const approvalOpen = ref(false);
+const approvalCustomization = ref<ApprovalCustomization>();
 const error = ref('');
 const otherCurrency = ref('CNY');
 const currencyText = computed(() =>
@@ -169,6 +174,8 @@ watch(
   async (open) => {
     if (!open) return;
     attempt = undefined;
+    approvalCustomization.value = undefined;
+    approvalOpen.value = false;
     error.value = '';
     files.value = [];
     otherCurrency.value = 'CNY';
@@ -223,6 +230,60 @@ function selectBankAccount(id?: number) {
   form.value.payerBankAccountId = id;
   form.value.existingJournalEntryId = undefined;
 }
+function paymentFields() {
+  return {
+    amount: form.value.amount!,
+    paidAt: form.value.paidAt!,
+    payerEntityId: form.value.payerEntityId!,
+    payerAccount: form.value.payerAccount?.trim() ?? '',
+    payerBankAccountId: form.value.payerBankAccountId,
+    existingJournalEntryId: form.value.payerBankAccountId
+      ? form.value.existingJournalEntryId
+      : undefined,
+    paymentMethod: form.value.paymentMethod?.trim() || undefined,
+    payeeName: form.value.payeeName!.trim(),
+    payeeAccount: form.value.payeeAccount?.trim() || undefined,
+    remark: form.value.remark?.trim() || undefined,
+  };
+}
+function editedPaymentPayload(
+  record: ProcurementFinanceRecord,
+  fields: Record<string, unknown>,
+) {
+  return {
+    ...fields,
+    name: record.name,
+    sourceType: record.sourceType,
+    contractId: record.invoiceId ? undefined : record.contractId || undefined,
+    orderId: record.invoiceId ? undefined : record.orderId,
+    invoiceId: record.invoiceId,
+    batchNo: record.batchNo,
+    noInvoice: form.value.noInvoice || undefined,
+    evidenceRefs: (record.evidenceRefs as string[] | undefined) ?? [],
+  };
+}
+function previewApproval() {
+  error.value = paymentFormProblem(form.value, today, props.available);
+  if (error.value) return;
+  const fields = paymentFields();
+  let payload;
+  if (editingRecord) payload = editedPaymentPayload(editingRecord, fields);
+  else if (props.invoice)
+    payload = {
+      ...fields,
+      invoiceId: props.invoice.id,
+      sourceType: 'PURCHASE_INVOICE',
+    };
+  else
+    payload = {
+      ...fields,
+      orderId: props.orderId,
+      contractId:
+        props.contractId === 'standalone' ? undefined : props.contractId,
+      sourceType: 'PURCHASE_ORDER',
+    };
+  return previewNewProcurementFinanceApproval('PAYMENT', payload);
+}
 /** 修改被退回的付款：保存表单和新附件后重新提交，保留原附件。 */
 async function resubmit(
   record: ProcurementFinanceRecord,
@@ -237,19 +298,10 @@ async function resubmit(
         action: 'UPDATE',
         expectedVersion: record.version,
         idempotencyKey: `${current.key}:update`,
-        payload: {
-          ...fields,
-          name: record.name,
-          sourceType: record.sourceType,
-          contractId: record.invoiceId
-            ? undefined
-            : record.contractId || undefined,
-          orderId: record.invoiceId ? undefined : record.orderId,
-          invoiceId: record.invoiceId,
-          batchNo: record.batchNo,
-          noInvoice: form.value.noInvoice || undefined,
-          evidenceRefs: (record.evidenceRefs as string[] | undefined) ?? [],
-        },
+        payload: editedPaymentPayload(record, fields),
+        ...(approvalCustomization.value
+          ? { approvalCustomization: approvalCustomization.value }
+          : {}),
       },
       current.files,
     );
@@ -266,25 +318,12 @@ async function resubmit(
 }
 
 async function save() {
-  if (saving.value) return;
+  if (saving.value || approvalOpen.value) return;
   error.value = paymentFormProblem(form.value, today, props.available);
   if (error.value) return;
   saving.value = true;
   try {
-    const fields = {
-      amount: form.value.amount!,
-      paidAt: form.value.paidAt!,
-      payerEntityId: form.value.payerEntityId!,
-      payerAccount: form.value.payerAccount?.trim() ?? '',
-      payerBankAccountId: form.value.payerBankAccountId,
-      existingJournalEntryId: form.value.payerBankAccountId
-        ? form.value.existingJournalEntryId
-        : undefined,
-      paymentMethod: form.value.paymentMethod?.trim() || undefined,
-      payeeName: form.value.payeeName!.trim(),
-      payeeAccount: form.value.payeeAccount?.trim() || undefined,
-      remark: form.value.remark?.trim() || undefined,
-    };
+    const fields = paymentFields();
     const mode =
       canConfirm.value && confirmDirectly.value ? 'CONFIRM' : 'SUBMIT';
     const fingerprint = JSON.stringify([
@@ -292,6 +331,7 @@ async function save() {
       mode,
       otherCurrency.value,
       form.value.noInvoice,
+      approvalCustomization.value,
     ]);
     if (attempt?.fingerprint !== fingerprint || attempt.files !== files.value) {
       attempt = { fingerprint, files: files.value, key: newIdempotencyKey() };
@@ -322,6 +362,7 @@ async function save() {
         key,
         mode,
         attempt.files,
+        ...(approvalCustomization.value ? [approvalCustomization.value] : []),
       );
     else
       record = await registerOrderPayment(
@@ -335,6 +376,7 @@ async function save() {
         key,
         mode,
         attempt.files,
+        ...(approvalCustomization.value ? [approvalCustomization.value] : []),
       );
     emit('saved', record);
   } catch (error_) {
@@ -365,9 +407,9 @@ async function save() {
     "
     width="760px"
     :mask-closable="false"
-    :closable="!saving"
-    :keyboard="!saving"
-    @cancel="!saving && emit('close')"
+    :closable="!saving && !approvalOpen"
+    :keyboard="!saving && !approvalOpen"
+    @cancel="!saving && !approvalOpen && emit('close')"
   >
     <div class="payment">
       <Alert
@@ -501,6 +543,14 @@ async function save() {
         v-model:files="files"
         :disabled="saving"
         title="银行回单 / 付款附件（选填）"
+      />
+      <DocumentApprovalCustomizationControl
+        v-if="open && !other"
+        v-model="approvalCustomization"
+        :disabled="saving"
+        :existing="record?.approvalCustomization"
+        :preview="previewApproval"
+        @visibility-change="approvalOpen = $event"
       />
     </div>
     <template #footer>

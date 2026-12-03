@@ -2,6 +2,10 @@
 import type { ActionDefinition, Field } from '../data';
 
 import type { ReceiptAccountSnapshot } from '#/api/fdmplatform';
+import type {
+  ApprovalCustomization,
+  DocumentApprovalPreview,
+} from '#/api/fdmplatform/document-approval';
 
 import { computed, nextTick, ref, toRaw, watch } from 'vue';
 
@@ -31,6 +35,7 @@ import {
 import { availableOptions } from '../documents/model';
 import ReceiptFxPreview from '../finance/exchange-rates/ReceiptFxPreview.vue';
 import BuyerInvoicePanel from './BuyerInvoicePanel.vue';
+import DocumentApprovalCustomizationControl from './DocumentApprovalCustomizationControl.vue';
 import RemoteMasterSelect from './RemoteMasterSelect.vue';
 import RemoteStockSelect from './RemoteStockSelect.vue';
 import SalesCashAccountSelect from './SalesCashAccountSelect.vue';
@@ -38,6 +43,14 @@ import SalesCashAccountSelect from './SalesCashAccountSelect.vue';
 type Value = (number | string)[] | boolean | number | string | undefined;
 type FormValues = Record<string, Value>;
 const props = defineProps<{
+  approval?: {
+    existing: (
+      payload: Record<string, unknown>,
+    ) => ApprovalCustomization | undefined;
+    preview: (
+      payload: Record<string, unknown>,
+    ) => Promise<DocumentApprovalPreview | null>;
+  };
   definition?: ActionDefinition;
   error?: string;
   evidenceReady?: boolean;
@@ -52,6 +65,19 @@ const emit = defineEmits<{
 const automatic = new WeakMap<FormValues, FormValues>();
 const values = ref<FormValues>({});
 const lines = ref<FormValues[]>([]);
+const approvalCustomization = ref<ApprovalCustomization>();
+const approvalOpen = ref(false);
+watch(
+  [
+    () => props.open,
+    () => values.value.receiptId,
+    () => values.value.requestId,
+  ],
+  () => {
+    approvalCustomization.value = undefined;
+    approvalOpen.value = false;
+  },
+);
 const selectedReceipt = computed(() =>
   props.definition?.receiptCash?.receipts?.find(
     (receipt) => receipt.id === values.value.receiptId,
@@ -124,7 +150,9 @@ const validated = ref(false);
 const initialDraft = ref('');
 const actionBody = ref<HTMLElement>();
 const hasChanges = computed(
-  () => formDraftSignature(values.value, lines.value) !== initialDraft.value,
+  () =>
+    !!approvalCustomization.value ||
+    formDraftSignature(values.value, lines.value) !== initialDraft.value,
 );
 const lineTable = ref<HTMLElement>();
 const visibleLineFields = computed(() =>
@@ -384,7 +412,7 @@ watch(
   },
 );
 function requestClose() {
-  if (!props.saving) emit('close', hasChanges.value);
+  if (!props.saving && !approvalOpen.value) emit('close', hasChanges.value);
 }
 function clean(data: FormValues) {
   return Object.fromEntries(
@@ -393,10 +421,9 @@ function clean(data: FormValues) {
     ),
   );
 }
-function submit() {
+function submissionPayload() {
   const definition = props.definition;
-  if (!definition) return;
-  if (props.saving) return;
+  if (!definition || props.saving || approvalOpen.value) return;
   validated.value = true;
   if (!collectErrors()) {
     focusFirstError();
@@ -413,6 +440,17 @@ function submit() {
   const payload: Record<string, unknown> = clean(values.value);
   if (definition.lineKey && lines.value.length > 0)
     payload[definition.lineKey] = lines.value.map(clean);
+  return payload;
+}
+function previewApproval() {
+  const payload = submissionPayload();
+  return payload ? props.approval?.preview(payload) : undefined;
+}
+function submit() {
+  const payload = submissionPayload();
+  if (!payload) return;
+  if (approvalCustomization.value)
+    payload.approvalCustomization = approvalCustomization.value;
   emit('submit', payload, idempotencyKey.value);
 }
 /** 草稿只保存已填写内容，不校验必填和汇率折算 */
@@ -479,7 +517,7 @@ function setValue(target: FormValues, key: string, value: unknown) {
     cancel-text="取消"
     :mask-closable="!saving"
     :closable="!saving"
-    :keyboard="!saving"
+    :keyboard="!saving && !approvalOpen"
     :cancel-button-props="{ disabled: saving }"
     :body-style="{ maxHeight: 'calc(100dvh - 200px)', overflowY: 'auto' }"
     :style="{ top: 'min(8vh, 64px)' }"
@@ -819,6 +857,15 @@ function setValue(target: FormValues, key: string, value: unknown) {
         </Form>
       </template>
       <slot name="attachments"></slot>
+      <DocumentApprovalCustomizationControl
+        v-if="open && approval"
+        :key="`${values.receiptId ?? ''}:${values.requestId ?? ''}`"
+        v-model="approvalCustomization"
+        :disabled="saving"
+        :existing="approval.existing(values)"
+        :preview="previewApproval"
+        @visibility-change="approvalOpen = $event"
+      />
       <p class="muted">
         提交成功后自动刷新当前单据；提交失败时保留已填写内容，方便检查后重试。
       </p>

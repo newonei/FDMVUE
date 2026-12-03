@@ -58,6 +58,7 @@ const props = defineProps<{
   deletionDisabled?: boolean;
   error: string;
   loading: boolean;
+  readOnly?: boolean;
   target?: AttachmentTarget;
   variant?: 'purchase';
   view?: AttachmentView;
@@ -256,8 +257,9 @@ async function upload() {
 /** 上传人或可上传该分类资料的人可以改名，最终以服务端校验为准 */
 function canRename(item: ContractAttachment) {
   return (
-    props.categories.includes(item.category) ||
-    String(item.uploadedBy) === String(userStore.userInfo?.id ?? '')
+    !props.readOnly &&
+    (props.categories.includes(item.category) ||
+      String(item.uploadedBy) === String(userStore.userInfo?.id ?? ''))
   );
 }
 function startRename(item: ContractAttachment) {
@@ -686,7 +688,7 @@ function transferLabel(item: ContractAttachment) {
                 : undefined
             "
             :remove="
-              !deletionDisabled && record.canDelete
+              !readOnly && !deletionDisabled && record.canDelete
                 ? () => removeAttachment(record as ContractAttachment)
                 : undefined
             "

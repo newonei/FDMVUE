@@ -46,6 +46,9 @@ vi.mock('#/api/fdmplatform/submissions', () => ({
   createContractWithAttachments: mocks.create,
   contractActionWithAttachments: mocks.update,
 }));
+vi.mock('#/api/fdmplatform/document-approval', () => ({
+  previewContractDocumentApproval: vi.fn().mockResolvedValue(null),
+}));
 vi.mock('#/api/fdmplatform/products', () => ({
   resolveProducts: mocks.resolve,
 }));

@@ -14,6 +14,7 @@ import type {
 } from '#/api/fdmplatform/my-approvals';
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 import {
@@ -32,6 +33,10 @@ import {
 
 import { Alert, Button, Input, Select, Table, Tag } from 'ant-design-vue';
 
+import {
+  getDocumentApproval,
+  getPurchaseRequestApprovalDocument,
+} from '#/api/fdmplatform/document-approval';
 import { getMyApprovals } from '#/api/fdmplatform/my-approvals';
 import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 import AiReviewStatus from '#/views/fdmaicheck/components/AiReviewStatus.vue';
@@ -53,6 +58,7 @@ const scopes = [
 const types: Record<ApprovalDocType, { icon: Component; label: string }> = {
   SALES_CONTRACT: { icon: BookOpenText, label: '合同订单' },
   PURCHASE_ORDER: { icon: ListOrdered, label: '采购单' },
+  PURCHASE_REQUEST: { icon: ListOrdered, label: '采购申请单' },
   REIMBURSEMENT: { icon: InspectionPanel, label: '费用报销' },
   PAYMENT: { icon: SvgWalletIcon, label: '采购付款' },
   CUSTOMER_RECEIPT: { icon: SvgWalletIcon, label: '回款记录' },
@@ -94,6 +100,8 @@ const timestampFormat = new Intl.DateTimeFormat('zh-CN', {
 const pageSize = 20;
 
 const routeActive = useRouteOwner();
+const route = useRoute();
+const router = useRouter();
 const scope = ref<MyApprovalScope>('TODO');
 const page = ref(1);
 const rows = ref<MyApprovalRow[]>([]);
@@ -101,6 +109,7 @@ const total = ref(0);
 const partial = ref(false);
 const loading = ref(false);
 const loadError = ref('');
+const linkedApprovalError = ref('');
 const keywordInput = ref('');
 const filter = ref<{
   docType?: ApprovalDocType;
@@ -113,6 +122,13 @@ const detailContent = ref<HTMLElement>();
 const approvalPanel = ref<InstanceType<typeof DocumentApprovalPanel>>();
 const continuationIndex = ref<number>();
 let sequence = 0;
+let linkSequence = 0;
+const linkedApprovalId = computed(() =>
+  route.query?.docType === 'PURCHASE_REQUEST' &&
+  typeof route.query.approvalId === 'string'
+    ? route.query.approvalId
+    : undefined,
+);
 
 const activeScope = computed(() =>
   scopes.find((tab) => tab.key === scope.value)!,
@@ -235,9 +251,52 @@ function showDetail(row: MyApprovalRow) {
 }
 
 function closeDetail() {
+  linkSequence++;
   selected.value = undefined;
   showOriginal.value = false;
   continuationIndex.value = undefined;
+  if (routeActive.value && linkedApprovalId.value) {
+    const query = { ...route.query };
+    delete query.approvalId;
+    delete query.docType;
+    void router.replace({ query });
+  }
+}
+
+async function openLinkedApproval(approvalId?: string) {
+  const run = ++linkSequence;
+  linkedApprovalError.value = '';
+  if (!routeActive.value || !approvalId) return;
+  try {
+    const [request, view] = await Promise.all([
+      getPurchaseRequestApprovalDocument(approvalId),
+      getDocumentApproval({ approvalId, docType: 'PURCHASE_REQUEST', id: '' }),
+    ]);
+    if (run !== linkSequence || !routeActive.value) return;
+    if (!view || !request.id || !request.contractId)
+      throw new Error('采购申请审批记录不完整');
+    showDetail({
+      approvalId,
+      contractId: request.contractId,
+      docType: 'PURCHASE_REQUEST',
+      id: request.id,
+      docNo: request.docNo,
+      title: request.name || request.docNo || '采购申请单',
+      canAction: view.canAction,
+      createTime: view.createTime ?? 0,
+      currentApproverNames: view.nodes.flatMap((node) =>
+        node.users
+          .filter((person) => person.state === 'RUNNING')
+          .map((person) => person.name),
+      ),
+      detailPath: route.fullPath,
+      originatorName: view.originator.name,
+      status:
+        view.status === 'STALE' ? view.status : (view.state ?? view.status),
+    });
+  } catch (error) {
+    if (run === linkSequence) linkedApprovalError.value = errorText(error);
+  }
 }
 
 function refreshAfterOriginalUpdate() {
@@ -285,8 +344,16 @@ watch(
   },
   { immediate: true },
 );
+watch(
+  [linkedApprovalId, routeActive],
+  ([id]) => {
+    void openLinkedApproval(id);
+  },
+  { immediate: true },
+);
 onBeforeUnmount(() => {
   sequence++;
+  linkSequence++;
 });
 </script>
 
@@ -307,6 +374,13 @@ onBeforeUnmount(() => {
           刷新
         </Button>
       </header>
+
+      <Alert
+        v-if="linkedApprovalError"
+        :message="linkedApprovalError"
+        show-icon
+        type="warning"
+      />
 
       <div class="queue-layout">
         <aside class="category-rail" aria-label="审批分类">

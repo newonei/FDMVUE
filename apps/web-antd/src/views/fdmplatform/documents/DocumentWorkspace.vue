@@ -47,6 +47,7 @@ import {
   documentRowLabel,
 } from '../document-label';
 import { receiptFxDisplay } from '../finance/exchange-rates/model';
+import { requestApprovalLabel } from '../purchase/request-approval';
 import {
   transferStatusLabel,
   transferStatusOptions,
@@ -187,13 +188,23 @@ const scope = ref<CompletionScope>(
   scopeFromQuery(route.query.scope) ?? defaultCompletionScope(contractId.value),
 );
 const defaultTransferStatus = () =>
-  props.kind === 'requests' && !contractId.value && scope.value === 'current'
+  props.kind === 'requests' &&
+  status.value === 'ACTIVE' &&
+  !contractId.value &&
+  scope.value === 'current'
     ? 'PENDING'
     : undefined;
 const transferStatus = ref<string | undefined>(defaultTransferStatus());
 let transferStatusExplicit = false;
 function changeTransferStatus() {
   transferStatusExplicit = true;
+  search();
+}
+function changeStatus() {
+  if (effectiveKind.value === 'requests' && status.value !== 'ACTIVE') {
+    assignmentStatus.value = undefined;
+    transferStatus.value = undefined;
+  }
   search();
 }
 function changeScope() {
@@ -351,15 +362,14 @@ const handoff = computed(() =>
   purchaseInvoice.value ? undefined : factoryHandoff[effectiveKind.value],
 );
 const statusOptions = computed(() =>
-  (isIntake.value ? [] : documentStatuses(effectiveKind.value)).map(
-    (value) => ({
-      value,
-      label:
-        effectiveKind.value === 'receipts'
-          ? receiptStatusLabel(value)
-          : statusLabels[value],
-    }),
-  ),
+  (isIntake.value ? [] : documentStatuses(effectiveKind.value)).map((value) => {
+    let statusLabel = statusLabels[value];
+    if (effectiveKind.value === 'receipts')
+      statusLabel = receiptStatusLabel(value);
+    else if (effectiveKind.value === 'requests')
+      statusLabel = requestApprovalLabel(value) ?? statusLabel;
+    return { value, label: statusLabel };
+  }),
 );
 const assignmentOptions = computed(() =>
   (isIntake.value
@@ -451,6 +461,18 @@ function lineCell(row: DocumentRow, key: string) {
 }
 function cell(row: DocumentRow, key: string) {
   if (key === 'contractCreatorName') return row.contractCreatorName || '—';
+  if (effectiveKind.value === 'requests') {
+    const approval = requestApprovalLabel(
+      row.record.status,
+      row.record.approvalStage,
+    );
+    if (key === 'status' && approval) return approval;
+    if (
+      approval &&
+      ['assignmentStatus', 'availableQuantity', 'transferStatus'].includes(key)
+    )
+      return '—';
+  }
   if (key === 'transferStatus')
     return transferStatusLabel(row.record.transferStatus);
   if (effectiveKind.value === 'receipts' && key === 'status')
@@ -774,12 +796,13 @@ onMounted(async () => {
             allow-clear
             placeholder="全部状态"
             style="width: 160px"
-            @change="search"
+            @change="changeStatus"
           />
           <Select
             v-if="effectiveKind === 'requests'"
             v-model:value="assignmentStatus"
             :options="assignmentOptions"
+            :disabled="!!requestApprovalLabel(status)"
             allow-clear
             placeholder="全部分派进度"
             style="width: 180px"
@@ -789,6 +812,7 @@ onMounted(async () => {
             v-if="effectiveKind === 'requests'"
             v-model:value="transferStatus"
             :options="transferStatusOptions"
+            :disabled="!!requestApprovalLabel(status)"
             allow-clear
             placeholder="全部转采购进度"
             style="width: 180px"

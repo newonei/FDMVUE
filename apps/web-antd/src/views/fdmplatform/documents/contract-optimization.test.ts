@@ -53,6 +53,49 @@ function financeAction(
 }
 
 describe('contract optimization form defaults', () => {
+  it('binds the original request ID for withdrawal and resubmission', () => {
+    const request = {
+      id: 'request-1',
+      status: 'SUBMITTED',
+      canWithdrawApproval: true,
+    };
+    const target: Contract = {
+      ...contract,
+      requests: [request],
+      allowedActions: [
+        'WITHDRAW_REQUEST_APPROVAL',
+        'RESUBMIT_REQUEST_APPROVAL',
+      ],
+    };
+    const withdraw = documentActionDefinition(
+      target,
+      'requests',
+      'WITHDRAW_REQUEST_APPROVAL',
+      [],
+      [],
+      request,
+    );
+    expect(withdraw.initialValues?.requestId).toBe(request.id);
+    expect(
+      withdraw.fields.find((field) => field.key === 'reason'),
+    ).toBeDefined();
+    expect(
+      withdraw.fields.find((field) => field.key === 'requestId')?.disabled,
+    ).toBe(true);
+
+    const draft = { ...request, status: 'DRAFT', canResubmitApproval: true };
+    const resubmit = documentActionDefinition(
+      { ...target, requests: [draft] },
+      'requests',
+      'RESUBMIT_REQUEST_APPROVAL',
+      [],
+      [],
+      draft,
+    );
+    expect(resubmit.initialValues?.requestId).toBe(request.id);
+    expect(resubmit.fields.map((field) => field.key)).toEqual(['requestId']);
+  });
+
   it('defaults the purchase request subject to the contract internal number', () => {
     const { action, nameField } = requestAction(contract);
     expect(nameField.default).toBe(contract.name);

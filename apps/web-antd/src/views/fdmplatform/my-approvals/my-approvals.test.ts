@@ -19,18 +19,28 @@ import MyApprovals from './index.vue';
 const mocks = vi.hoisted(() => ({
   contract: vi.fn(),
   page: vi.fn(),
+  purchaseRequest: vi.fn(),
+  approval: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
   remainsActionable: vi.fn<() => boolean>(),
   reviewStatuses: vi.fn(),
+  routeQuery: {} as Record<string, string | undefined>,
 }));
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ path: '/dashboard/my-approvals' }),
+  useRoute: () => ({
+    path: '/dashboard/my-approvals',
+    query: mocks.routeQuery,
+  }),
   useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
 }));
 vi.mock('#/api/fdmplatform/my-approvals', () => ({
   getMyApprovals: mocks.page,
+}));
+vi.mock('#/api/fdmplatform/document-approval', () => ({
+  getDocumentApproval: mocks.approval,
+  getPurchaseRequestApprovalDocument: mocks.purchaseRequest,
 }));
 vi.mock('#/api/fdmaicheck', () => ({
   getAiReviewStatuses: mocks.reviewStatuses,
@@ -242,6 +252,8 @@ afterEach(() => {
   app?.unmount();
   root?.remove();
   vi.resetAllMocks();
+  delete mocks.routeQuery.approvalId;
+  delete mocks.routeQuery.docType;
 });
 
 function row(approvalId: string, canAction: boolean): MyApprovalRow {
@@ -284,6 +296,39 @@ async function click(text: string) {
 }
 
 describe('my approvals', () => {
+  it('opens a linked purchase request instance and its read-only source without contract access', async () => {
+    mocks.routeQuery.approvalId = 'purchase-approval-1';
+    mocks.routeQuery.docType = 'PURCHASE_REQUEST';
+    mocks.page.mockResolvedValue({ list: [], partial: false, total: 0 });
+    mocks.purchaseRequest.mockResolvedValue({
+      contractId: 'contract-1',
+      id: 'purchase-request-1',
+      name: '关联采购申请',
+    });
+    mocks.approval.mockResolvedValue({
+      canAction: true,
+      nodes: [],
+      originator: { name: '测试申请人' },
+      state: 'RUNNING',
+      status: 'RUNNING',
+    });
+    mountWorkbench();
+    await vi.waitFor(() =>
+      expect(approvalDialog()?.textContent).toContain('关联采购申请'),
+    );
+    expect(mocks.contract).not.toHaveBeenCalled();
+    expect(
+      approvalDialog()?.querySelector('[data-document-type="PURCHASE_REQUEST"]')
+        ?.textContent,
+    ).toBe('purchase-approval-1');
+    await click('打开原单');
+    expect(
+      root?.querySelector('[data-approval-id="purchase-approval-1"]')
+        ?.textContent,
+    ).toBe('purchase-request-1');
+    expect(mocks.contract).not.toHaveBeenCalled();
+  });
+
   it('shows the approval summary regardless of original document access', async () => {
     const contract: MyApprovalRow = {
       ...row('contract-attempt', true),

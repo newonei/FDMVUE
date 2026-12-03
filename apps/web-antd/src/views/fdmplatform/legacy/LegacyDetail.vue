@@ -48,6 +48,7 @@ const props = defineProps<{
   id?: string;
   nativeSource?: NativeSourceRef;
   open: boolean;
+  relatedRecordId?: string;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const currentId = ref<string>();
@@ -250,6 +251,7 @@ watch(
     props.nativeSource?.kind,
     props.nativeSource?.nativeId,
     props.nativeSource?.recordId,
+    props.relatedRecordId,
   ],
   () => {
     ++sequence;
@@ -258,9 +260,13 @@ watch(
       view.value = undefined;
       return;
     }
-    currentId.value = props.nativeSource?.nativeId ?? props.id;
-    stack.value = [];
-    nativeRelatedPosition = undefined;
+    const nativeId = props.nativeSource?.nativeId;
+    const relatedRecordId = nativeId ? props.relatedRecordId : undefined;
+    currentId.value = relatedRecordId ?? nativeId ?? props.id;
+    stack.value = nativeId && relatedRecordId ? [nativeId] : [];
+    nativeRelatedPosition = relatedRecordId
+      ? { kind: undefined, page: 1 }
+      : undefined;
     void load(true);
   },
   { immediate: true },

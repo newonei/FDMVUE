@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  previewNewProcurementFinanceApproval,
   procurementFinanceAction,
   registerInvoicePayment,
   registerOrderPayment,
@@ -113,6 +114,63 @@ describe('付款登记附件', () => {
         sourceType: 'PURCHASE_ORDER',
       },
     });
+  });
+
+  it('把新增审批节点随付款草稿及附件一并保存，提交时沿用草稿', async () => {
+    post
+      .mockResolvedValueOnce({ id: 'payment-1', version: 0, status: 'DRAFT' })
+      .mockResolvedValueOnce({
+        id: 'payment-1',
+        version: 1,
+        status: 'SUBMITTED',
+      });
+    const approvalCustomization = {
+      baselineToken: 'order-payment-route',
+      additionalNodes: [
+        {
+          actionType: 'OR' as const,
+          afterIndex: 1,
+          name: '额外复核',
+          userIds: [5],
+        },
+      ],
+    };
+    await registerOrderPayment(
+      order,
+      'payment',
+      'SUBMIT',
+      [file()],
+      approvalCustomization,
+    );
+    const [, form] = post.mock.calls[0] as [string, FormData];
+    expect(
+      JSON.parse(await (form.get('request') as Blob).text()),
+    ).toMatchObject({
+      type: 'PAYMENT',
+      approvalCustomization,
+    });
+    expect(post).toHaveBeenNthCalledWith(2, `${base}/payment-1/actions`, {
+      action: 'SUBMIT',
+      expectedVersion: 0,
+      idempotencyKey: 'payment:submit',
+      payload: {},
+    });
+  });
+
+  it('报销只预览业务字段，保留原提交内容的附件索引', async () => {
+    const payload = {
+      expenses: [{ amount: '10', evidenceFileIndexes: [0, 1] }],
+    };
+    await previewNewProcurementFinanceApproval('REIMBURSEMENT', payload);
+    expect(post).toHaveBeenCalledWith(
+      `${base}/approval-preview`,
+      {
+        type: 'REIMBURSEMENT',
+        payload: { expenses: [{ amount: '10' }] },
+      },
+      { silent: true },
+    );
+    expect(payload.expenses[0]?.evidenceFileIndexes).toEqual([0, 1]);
   });
 
   it('修改付款时将表单与新附件一并提交', async () => {

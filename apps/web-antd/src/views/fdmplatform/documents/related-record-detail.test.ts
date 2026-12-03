@@ -69,6 +69,13 @@ vi.mock('./DocumentAction.vue', () => ({
 vi.mock('../components/AttachmentPanel.vue', () => ({
   default: defineComponent({ render: () => null }),
 }));
+vi.mock('../components/DocumentApprovalPanel.vue', () => ({
+  default: defineComponent({
+    props: ['target'],
+    setup: (props) => () =>
+      h('section', { 'data-approval-target': JSON.stringify(props.target) }),
+  }),
+}));
 vi.mock('../components/RecordTable.vue', () => ({
   default: defineComponent({ render: () => null }),
 }));
@@ -269,6 +276,69 @@ afterEach(() => {
 });
 
 describe('related document creation inside the source detail', () => {
+  it('待审核申请呈现正确的审批单据并按行权限允许撤回或重提', async () => {
+    const contract = contractFixture();
+    const request = contract.requests![0]!;
+    Object.assign(request, {
+      status: 'SUBMITTED',
+      approvalStage: 'DINGTALK',
+      canWithdrawApproval: true,
+    });
+    (request.items as BusinessRecord[])[0]!.availableQuantity = 20;
+    contract.allowedActions = [
+      'ASSIGN_FULFILLMENT',
+      'WITHDRAW_REQUEST_APPROVAL',
+      'RESUBMIT_REQUEST_APPROVAL',
+    ];
+    mocks.contract.mockResolvedValue(contract);
+    const view = await mount();
+    view.props.kind = 'requests';
+    view.props.row = { ...view.props.row, id: request.id, record: request };
+    await settle();
+
+    expect(view.host.textContent).toContain('审批中');
+    expect(view.host.textContent).not.toContain('转成采购单');
+    expect(view.host.textContent).not.toContain('分派采购任务');
+    expect(
+      view.host.querySelector<HTMLElement>('[data-approval-target]')?.dataset
+        .approvalTarget,
+    ).toContain('PURCHASE_REQUEST');
+    button(view.host, '撤回审批').click();
+    await settle();
+    expect(
+      view.host.querySelector<HTMLElement>(
+        '[data-related-action="WITHDRAW_REQUEST_APPROVAL"]',
+      )?.dataset.row,
+    ).toBe(request.id);
+    button(view.host, '取消关联建单').click();
+
+    const draft = {
+      ...request,
+      status: 'DRAFT',
+      approvalStage: null,
+      canWithdrawApproval: false,
+      canResubmitApproval: true,
+      approvalRemark: '上轮已撤回',
+    };
+    mocks.contract.mockResolvedValue({
+      ...contract,
+      version: 8,
+      requests: [draft],
+    });
+    await settle();
+    button(view.host, '刷新当前单据').click();
+    await settle();
+    expect(view.host.textContent).toContain('上轮已撤回');
+    expect(view.host.textContent).not.toContain('转成采购单');
+    button(view.host, '重新提交审批').click();
+    await settle();
+    expect(
+      view.host.querySelector(
+        '[data-related-action="RESUBMIT_REQUEST_APPROVAL"]',
+      ),
+    ).toBeTruthy();
+  });
+
   it('显示审批中的采购申请，合同生效后才提供转单入口', async () => {
     const contract = contractFixture();
     const request = contract.requests![0]!;

@@ -9,6 +9,7 @@ import { rows } from '../../data';
 import { productStructure } from '../../products/structure';
 import { latestTaskQuotes, localDate } from '../quotes/comparison';
 import { quoteFormErrors, taskContext } from '../quotes/quick-order';
+import { requestCanExecute } from '../request-approval';
 
 /**
  * 按单分派 / 按单报价：一张采购申请打开后以产品表格逐行填写，一次提交。
@@ -94,7 +95,7 @@ export function assignRows(
   defaultOwner?: number,
 ): AssignRow[] {
   const request = contract.requests?.find((entry) => entry.id === requestId);
-  if (!request || request.status === 'CANCELLED') return [];
+  if (!request || !requestCanExecute(request)) return [];
   return rows(request.items).flatMap((item) => {
     const remaining = unassignedQuantity(contract, item);
     if (!remaining.isGreaterThan(0)) return [];
@@ -213,7 +214,8 @@ export function requestQuoteRows(
     )
       return [];
     const context = taskContext(contract, String(assignment.id));
-    if (!context || context.request?.status === 'CANCELLED') return [];
+    if (!context || (context.request && !requestCanExecute(context.request)))
+      return [];
     if (!decimal(context.plannable).isGreaterThan(0)) return [];
     const best = latestTaskQuotes(contract, String(assignment.id))
       .filter(

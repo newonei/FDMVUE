@@ -46,6 +46,10 @@ import {
 } from '../documents/model';
 import RecordDetail from '../documents/RecordDetail.vue';
 import { receiptFxDisplay } from '../finance/exchange-rates/model';
+import {
+  requestApprovalLabel,
+  requestCanExecute,
+} from '../purchase/request-approval';
 import { contractInternalOrderNo, salesChannelOf } from '../sales-channel';
 import {
   contractDocumentLaunch,
@@ -235,7 +239,8 @@ function create(action: string) {
   actionOpen.value = true;
 }
 function dispatch(row: DocumentRow) {
-  if (nestedOpen.value || !props.contract) return;
+  if (nestedOpen.value || !props.contract || !requestCanExecute(row.record))
+    return;
   if (row.standaloneId) return show(row);
   try {
     contractDocumentRow(row, props.contract.id);
@@ -302,6 +307,18 @@ async function switchKind(kind: DocumentKind) {
   if (launch.action) create(launch.action);
 }
 function cell(row: DocumentRow, key: string) {
+  if (currentKind.value === 'requests') {
+    const approval = requestApprovalLabel(
+      row.record.status,
+      row.record.approvalStage,
+    );
+    if (key === 'status' && approval) return approval;
+    if (
+      approval &&
+      ['assignmentStatus', 'availableQuantity', 'transferStatus'].includes(key)
+    )
+      return '—';
+  }
   if (currentKind.value === 'receipts' && key === 'status')
     return receiptStatusLabel(row.record.status);
   if (key === 'allocationType') return allocationKind(row.record);

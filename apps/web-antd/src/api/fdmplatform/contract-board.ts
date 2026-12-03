@@ -23,7 +23,8 @@ export type ContractBoardWaiting =
   | 'CLAIM'
   | 'ORDER'
   | 'PRODUCTION'
-  | 'QUOTE';
+  | 'QUOTE'
+  | 'REQUEST_APPROVAL';
 /** 主线六个环节：合同、采购、到货、发货、回款、开票 */
 export type ContractBoardStep =
   | 'ACTIVE'

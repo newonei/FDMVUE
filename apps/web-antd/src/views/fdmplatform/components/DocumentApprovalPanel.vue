@@ -169,9 +169,12 @@ defineExpose({ reload: load, submitting });
         >
           <div class="approval-step-title">
             <span>
-              节点{{ node.index }}
+              {{ node.name || `节点${node.index}` }}
               <Tag v-if="nodeModeLabel(node)" class="approval-mode">
                 {{ nodeModeLabel(node) }}
+              </Tag>
+              <Tag v-if="node.additional" color="blue" class="approval-mode">
+                本单新增
               </Tag>
             </span>
             <Tag :color="NODE_STATE_COLORS[node.state]">
