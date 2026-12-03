@@ -1,3 +1,5 @@
+import type { RequestClientConfig } from '@vben/request';
+
 import type { Decimal } from './index';
 
 import { requestClient } from '#/api/request';
@@ -26,9 +28,10 @@ export interface ExchangeRateBundle {
   fallback: boolean;
   rows: ExchangeRate[];
 }
-export interface ReceiptConversion extends ExchangeRate {
+export interface CurrencyConversion extends ExchangeRate {
   rmbAmount: Decimal;
 }
+export type ReceiptConversion = CurrencyConversion;
 const base = '/fdmplatform/v1/fx-rates';
 export function getExchangeRates(date: string) {
   return requestClient.get<ExchangeRateBundle>(base, {
@@ -68,16 +71,17 @@ export function overrideExchangeRate(body: {
     timeout: 120_000,
   });
 }
-export function convertReceiptToRmb(params: {
-  amount: Decimal;
-  currency: string;
-  date: string;
-}) {
-  return requestClient.get<ReceiptConversion>(`${base}/convert`, {
+export function convertToRmb(
+  params: { amount: Decimal; currency: string; date: string },
+  options?: Pick<RequestClientConfig, 'signal' | 'silent'>,
+) {
+  return requestClient.get<CurrencyConversion>(`${base}/convert`, {
     params,
     timeout: 120_000,
+    ...options,
   });
 }
+export const convertReceiptToRmb = convertToRmb;
 export interface ExchangeRatePoint {
   rateDate: string;
   rateToCny: Decimal;

@@ -19,6 +19,7 @@ import type {
 } from '#/api/fdmplatform';
 import type { ShipmentNote } from '#/api/fdmplatform/business-documents';
 import type { ContractFileListing } from '#/api/fdmplatform/contract-files';
+import type { CurrencyConversion } from '#/api/fdmplatform/exchange-rates';
 import type { CreatedProcurementOrders } from '#/api/fdmplatform/procurement';
 import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-finance';
 import type { StockIn, StockOut } from '#/api/fdmplatform/warehouse';
@@ -51,6 +52,7 @@ import { getContractShipmentNotes } from '#/api/fdmplatform/business-documents';
 import { getContractFiles } from '#/api/fdmplatform/contract-files';
 import { getContractRelatedSummary } from '#/api/fdmplatform/contract-progress';
 import { getCustomsSummary } from '#/api/fdmplatform/customs';
+import { convertToRmb } from '#/api/fdmplatform/exchange-rates';
 import { createdOrdersText } from '#/api/fdmplatform/procurement';
 import { downloadContractProductAttachment } from '#/api/fdmplatform/products';
 import { getStockOuts } from '#/api/fdmplatform/warehouse';
@@ -77,6 +79,7 @@ import { documentDefinitions } from '../documents/model';
 import { entityTarget } from '../documents/navigation';
 import RecordDetail from '../documents/RecordDetail.vue';
 import RelatedLink from '../documents/RelatedLink.vue';
+import { conversionDateNote } from '../finance/exchange-rates/model';
 import FinanceDocument from '../finance/procurement/components/FinanceDocument.vue';
 import { contractConfigurationSummary } from '../products/components/contract-product-configuration';
 import ContractEditor from '../products/components/ContractEditor.vue';
@@ -438,6 +441,49 @@ const ended = computed(() =>
 const allowed = (action: string) =>
   Boolean(props.contract?.allowedActions.includes(action));
 const summary = computed(() => props.contract?.financeSummary);
+const foreignCurrency = computed(() => {
+  const currency = props.contract?.currency?.trim().toUpperCase();
+  return currency && currency !== 'CNY' ? currency : undefined;
+});
+const contractConversion = ref<
+  'loading' | 'unavailable' | CurrencyConversion
+>();
+
+watch(
+  [
+    () => props.open,
+    () => props.contract?.id,
+    foreignCurrency,
+    () => props.contract?.signedDate,
+    () => props.contract?.amount,
+  ],
+  async ([open, id, currency, date, amount], _, onCleanup) => {
+    contractConversion.value = undefined;
+    if (
+      !open ||
+      !id ||
+      !currency ||
+      !date ||
+      amount === undefined ||
+      amount === null
+    )
+      return;
+
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    contractConversion.value = 'loading';
+    try {
+      const result = await convertToRmb(
+        { amount, currency, date },
+        { signal: controller.signal, silent: true },
+      );
+      if (!controller.signal.aborted) contractConversion.value = result;
+    } catch {
+      if (!controller.signal.aborted) contractConversion.value = 'unavailable';
+    }
+  },
+  { immediate: true },
+);
 const totalQuantity = computed(() => {
   const units = new Set(pipeline.value.map((item) => item.unit));
   const sum = pipeline.value.reduce(
@@ -1129,7 +1175,34 @@ async function download(file: { id: string; name: string }) {
               {{ formatTemporalField('signedDate', contract.signedDate) }}
             </dd>
             <dt>总金额</dt>
-            <dd>{{ nativeMoney(contract.amount, contract.currency) }}</dd>
+            <dd class="contract-total">
+              <span>{{ nativeMoney(contract.amount, contract.currency) }}</span>
+              <span
+                v-if="
+                  contractConversion && typeof contractConversion === 'object'
+                "
+                class="contract-total-cny"
+                :title="conversionDateNote(contractConversion)"
+              >
+                ≈ {{ money(contractConversion.rmbAmount, 'CNY') }}
+              </span>
+              <span
+                v-else-if="
+                  foreignCurrency &&
+                  contract.amount !== undefined &&
+                  contract.amount !== null
+                "
+                class="muted"
+              >
+                {{
+                  contractConversion === 'loading'
+                    ? '人民币折算中…'
+                    : contract.signedDate
+                      ? '签单日汇率暂无可用值'
+                      : '缺少签单日期，无法折算'
+                }}
+              </span>
+            </dd>
             <dt>所有者</dt>
             <dd>{{ personLabel(directory, contract.ownerUserId) }}</dd>
             <dt>合同主体</dt>
@@ -2087,6 +2160,16 @@ section.identity {
 .info-grid dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.contract-total {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+.contract-total-cny {
+  color: color-mix(in srgb, hsl(var(--success)) 55%, hsl(var(--foreground)));
 }
 
 @media (max-width: 1000px) {

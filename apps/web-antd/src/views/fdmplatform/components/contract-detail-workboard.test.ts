@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   relatedDocs: vi.fn(),
   summary: vi.fn(),
   customs: vi.fn(),
+  convertToRmb: vi.fn(),
   launch: undefined as undefined | WorkboardLaunch,
   saved: undefined as Contract | undefined,
   reviewPrimaryAction: vi.fn(),
@@ -61,6 +62,9 @@ vi.mock('#/api/fdmplatform/contract-progress', () => ({
 }));
 vi.mock('#/api/fdmplatform/customs', () => ({
   getCustomsSummary: mocks.customs,
+}));
+vi.mock('#/api/fdmplatform/exchange-rates', () => ({
+  convertToRmb: mocks.convertToRmb,
 }));
 vi.mock('#/api/fdmplatform/products', () => ({
   downloadContractProductAttachment: vi.fn(),
@@ -563,6 +567,83 @@ afterEach(() => {
 });
 
 describe('contractDetail workboard integration', () => {
+  it('shows the signed-date RMB equivalent beside the original foreign total', async () => {
+    const { host, props } = await mountDetail();
+    mocks.convertToRmb.mockResolvedValueOnce({
+      rmbAmount: '612.34',
+      fallback: true,
+      rateDate: '2026-11-27',
+      requestedDate: '2026-11-29',
+    });
+    props.contract = {
+      ...contract(),
+      currency: 'EUR',
+      signedDate: '2026-11-29',
+    };
+
+    await vi.waitFor(() => {
+      const total = host.querySelector('.contract-total');
+      expect(total?.textContent).toContain('EUR 100.00');
+      const equivalent = total?.querySelector('.contract-total-cny');
+      expect(equivalent?.textContent).toContain('≈ CNY 612.34');
+      expect(equivalent?.getAttribute('title')).toContain('2026-11-27');
+    });
+    expect(mocks.convertToRmb).toHaveBeenCalledExactlyOnceWith(
+      { amount: '100', currency: 'EUR', date: '2026-11-29' },
+      { signal: expect.any(AbortSignal), silent: true },
+    );
+
+    props.contract = { ...props.contract, currency: 'CNY' };
+    await nextTick();
+    expect(host.querySelector('.contract-total')?.textContent).toBe(
+      'CNY 100.00',
+    );
+    expect(host.querySelector('.contract-total-cny')).toBeNull();
+    expect(mocks.convertToRmb).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the original total when the new contract has no rate and an old response finishes', async () => {
+    const { host, props } = await mountDetail();
+    let finishPrevious!: (result: { rmbAmount: string }) => void;
+    mocks.convertToRmb
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishPrevious = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error('汇率不可用'));
+
+    props.contract = { ...contract(), signedDate: '2026-11-27' };
+    await nextTick();
+    const previousSignal = mocks.convertToRmb.mock.calls[0]?.[1].signal;
+
+    props.contract = {
+      ...contract('contract-2'),
+      amount: 0,
+      currency: 'JPY',
+      signedDate: '2026-11-30',
+    };
+    await vi.waitFor(() => {
+      expect(host.querySelector('.contract-total')?.textContent).toContain(
+        '签单日汇率暂无可用值',
+      );
+    });
+    expect(previousSignal.aborted).toBe(true);
+    expect(mocks.convertToRmb).toHaveBeenLastCalledWith(
+      { amount: 0, currency: 'JPY', date: '2026-11-30' },
+      { signal: expect.any(AbortSignal), silent: true },
+    );
+
+    finishPrevious({ rmbAmount: '700.00' });
+    await Promise.resolve();
+    await nextTick();
+    expect(host.querySelector('.contract-total')?.textContent).toContain(
+      'JPY 0.00',
+    );
+    expect(host.querySelector('.contract-total-cny')).toBeNull();
+  });
+
   it('opens AI checks collapsed and retains manual expansion only while the drawer stays open', async () => {
     localStorage.setItem('fdmaicheck.expanded.CONTRACT_FOREIGN', '1');
     disposals.push(() =>
