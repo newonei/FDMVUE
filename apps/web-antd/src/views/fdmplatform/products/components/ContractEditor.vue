@@ -41,6 +41,7 @@ import BigNumber from 'bignumber.js';
 
 import {
   contractAction,
+  deleteAttachment,
   downloadAttachment,
   getAccess,
   getAttachments,
@@ -118,6 +119,7 @@ const props = defineProps<{
   open: boolean;
 }>();
 const emit = defineEmits<{
+  attachmentRemoved: [contract?: Contract];
   close: [];
   companyChanged: [contract: Contract];
   saved: [contract: Contract];
@@ -204,6 +206,14 @@ const childOpen = computed(
     configurationOpen.value ||
     companyChange.open,
 );
+const deletingAttachmentId = ref<string>();
+const editorBusy = computed(
+  () =>
+    saving.value ||
+    resolving.value ||
+    childOpen.value ||
+    !!deletingAttachmentId.value,
+);
 const showLineOrder = computed(
   () => !props.contract || props.contract.status === 'DRAFT',
 );
@@ -232,6 +242,9 @@ const attachmentsById = computed(
 );
 const attachmentsLoading = ref(false);
 const attachmentsError = ref('');
+const storedAttachmentIds = new Set<string>();
+let pendingAttachmentUnlinks = 0;
+let savedBusinessVersion: number | undefined;
 const savedAttachments = computed(() => {
   const contractId = props.contract?.id;
   return attachments.value.filter(
@@ -245,6 +258,7 @@ const savedAttachmentColumns = [
   { title: '资料分类', key: 'category', width: 110 },
   { title: '大小', key: 'size', width: 85 },
   { title: '上传时间', key: 'createdAt', width: 175 },
+  { title: '操作', key: 'action', width: 75 },
 ];
 const draftFiles = ref<File[]>([]);
 const lineFiles = ref<Record<string, File[]>>({});
@@ -677,6 +691,74 @@ async function loadAttachments() {
     if (run === editorSequence) attachmentsLoading.value = false;
   }
 }
+async function syncAttachmentVersion(contractId: string, run: number) {
+  const latest = await getContract(contractId);
+  if (run !== editorSequence || !props.open) return;
+  // Only advance past versions created by unlinking the deleted files.
+  if (
+    pendingAttachmentUnlinks > 0 &&
+    latest.version === expectedVersion.value + pendingAttachmentUnlinks &&
+    latest.businessVersion === savedBusinessVersion
+  ) {
+    expectedVersion.value = latest.version;
+    pendingAttachmentUnlinks = 0;
+    key.value = newIdempotencyKey();
+  }
+  return latest;
+}
+function confirmAttachmentDeletion(fileId: string) {
+  const contractId = props.contract?.id;
+  const file = attachmentsById.value.get(fileId);
+  if (!contractId || !file?.canDelete || editorBusy.value) return;
+  const run = editorSequence;
+  Modal.confirm({
+    title: '删除附件',
+    content: `删除后立即生效。确定删除「${file.name}」吗？`,
+    okText: '删除',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      if (run !== editorSequence || !props.open || editorBusy.value) return;
+      deletingAttachmentId.value = file.id;
+      try {
+        await deleteAttachment(contractId, file.id);
+        if (run !== editorSequence || !props.open) return;
+        attachments.value = attachments.value.filter(
+          ({ id }) => id !== file.id,
+        );
+        form.attachmentIds = form.attachmentIds.filter((id) => id !== file.id);
+        for (const line of lines.value) {
+          line.attachmentIds = line.attachmentIds?.filter(
+            (id) => id !== file.id,
+          );
+          if (line.attachmentPurposes)
+            line.attachmentPurposes = Object.fromEntries(
+              Object.entries(line.attachmentPurposes).filter(
+                ([id]) => id !== file.id,
+              ),
+            );
+        }
+        if (storedAttachmentIds.delete(file.id)) pendingAttachmentUnlinks++;
+        message.success('附件已删除');
+        let latest: Contract | undefined;
+        try {
+          latest = await syncAttachmentVersion(contractId, run);
+        } catch (error) {
+          if (run === editorSequence && props.open)
+            message.warning(`合同资料刷新失败：${errorText(error)}`);
+        }
+        if (run === editorSequence && props.open)
+          emit('attachmentRemoved', latest);
+      } catch (error) {
+        if (run === editorSequence && props.open)
+          message.error(errorText(error));
+        throw error;
+      } finally {
+        if (run === editorSequence) deletingAttachmentId.value = undefined;
+      }
+    },
+  });
+}
 watch(
   () => props.open,
   async (open) => {
@@ -691,6 +773,7 @@ watch(
     clearLineDrag();
     resolving.value = false;
     attachmentsLoading.value = false;
+    deletingAttachmentId.value = undefined;
     if (!open) return;
     const contract = props.contract;
     panelError.value = '';
@@ -710,6 +793,9 @@ watch(
     batchDate.value = '';
     key.value = newIdempotencyKey();
     expectedVersion.value = contract?.version ?? 0;
+    savedBusinessVersion = contract?.businessVersion;
+    pendingAttachmentUnlinks = 0;
+    storedAttachmentIds.clear();
     receiptAccountSnapshot.value = contract?.receiptAccount ?? undefined;
     Object.assign(form, {
       companyId: contract?.companyId,
@@ -749,6 +835,12 @@ watch(
       attachmentIds: [...(line.attachmentIds ?? [])],
       attachmentPurposes: { ...line.attachmentPurposes },
     }));
+    for (const id of form.attachmentIds) storedAttachmentIds.add(id);
+    for (const line of lines.value) {
+      for (const id of line.attachmentIds ?? []) storedAttachmentIds.add(id);
+      for (const id of Object.keys(line.attachmentPurposes ?? {}))
+        storedAttachmentIds.add(id);
+    }
     recentContracts.value = [];
     copyChoice.value = undefined;
     if (!contract && props.copyFrom) {
@@ -957,7 +1049,7 @@ function toggleCustom(id: string) {
     : [...expanded.value, id];
 }
 function close() {
-  if (saving.value || resolving.value || childOpen.value) return;
+  if (editorBusy.value) return;
   const pendingFiles =
     draftFiles.value.length +
     Object.values(lineFiles.value).reduce(
@@ -975,7 +1067,7 @@ function close() {
   });
 }
 function openCompanyChange() {
-  if (saving.value || resolving.value || childOpen.value) return;
+  if (editorBusy.value) return;
   companyChange.companyId = undefined;
   companyChange.reason = '';
   companyChange.error = '';
@@ -1024,7 +1116,7 @@ async function saveCompanyChange() {
   }
 }
 async function save(activate = false) {
-  if (saving.value || resolving.value || childOpen.value) return;
+  if (editorBusy.value) return;
   if (!validProductCategory(form.productCategory)) {
     panelError.value = '请选择合同产品分类';
     return;
@@ -1113,6 +1205,15 @@ async function save(activate = false) {
   saving.value = true;
   panelError.value = '';
   try {
+    if (original && pendingAttachmentUnlinks > 0) {
+      const run = editorSequence;
+      await syncAttachmentVersion(original.id, run);
+      if (run !== editorSequence || !props.open) return;
+      if (pendingAttachmentUnlinks > 0) {
+        panelError.value = '合同已变更，请刷新后重新编辑。当前输入已保留。';
+        return;
+      }
+    }
     const { taxBasis, ...header } = form;
     const payload = {
       ...header,
@@ -1219,12 +1320,12 @@ async function confirmActivation(customization?: ApprovalCustomization) {
         : '新建合同 / 样品'
     "
     width="min(1480px, 98vw)"
-    :mask-closable="!saving && !resolving && !childOpen"
+    :mask-closable="!editorBusy"
     :keyboard="false"
-    :closable="!saving && !resolving && !childOpen"
+    :closable="!editorBusy"
     @close="close"
   >
-    <div class="editor-stack" :inert="saving || resolving || childOpen">
+    <div class="editor-stack" :inert="editorBusy">
       <Alert v-if="panelError" type="error" show-icon :message="panelError" />
       <Alert
         v-if="contract && contract.status !== 'DRAFT'"
@@ -1827,7 +1928,7 @@ async function confirmActivation(customization?: ApprovalCustomization) {
           {{ money(chargeTotal.plus(total).toFixed(2), form.currency) }}
         </p>
       </Card>
-      <CreationAttachments v-model:files="draftFiles" :disabled="saving">
+      <CreationAttachments v-model:files="draftFiles" :disabled="editorBusy">
         <template v-if="contract" #saved>
           <section class="mt-3" aria-label="已上传附件">
             <h3 class="mb-2 text-sm font-medium">
@@ -1857,7 +1958,7 @@ async function confirmActivation(customization?: ApprovalCustomization) {
                 hideOnSinglePage: true,
                 size: 'small',
               }"
-              :scroll="{ x: 540 }"
+              :scroll="{ x: 615 }"
               row-key="id"
               size="small"
             >
@@ -1880,6 +1981,18 @@ async function confirmActivation(customization?: ApprovalCustomization) {
                 <template v-else-if="column.key === 'createdAt'">
                   {{ attachmentTime(record.createdAt) }}
                 </template>
+                <Button
+                  v-else-if="column.key === 'action' && record.canDelete"
+                  type="link"
+                  size="small"
+                  danger
+                  :aria-label="`删除附件 ${record.name}`"
+                  :disabled="editorBusy"
+                  :loading="deletingAttachmentId === record.id"
+                  @click="confirmAttachmentDeletion(record.id)"
+                >
+                  删除
+                </Button>
               </template>
             </Table>
             <p v-else class="muted">暂无已上传附件</p>
@@ -1889,13 +2002,7 @@ async function confirmActivation(customization?: ApprovalCustomization) {
     </div>
     <template #footer>
       <Space>
-        <Button :disabled="saving || resolving || childOpen" @click="close">
-          取消
-</Button><Button
-          :loading="saving"
-          :disabled="resolving || childOpen"
-          @click="save(false)"
-        >
+        <Button :disabled="editorBusy" @click="close"> 取消 </Button><Button :loading="saving" :disabled="editorBusy" @click="save(false)">
           {{
             contract && contract.status !== 'DRAFT'
               ? '保存合同修订'
@@ -1905,7 +2012,7 @@ async function confirmActivation(customization?: ApprovalCustomization) {
           v-if="!contract || contract.status === 'DRAFT'"
           type="primary"
           :loading="saving"
-          :disabled="resolving || childOpen"
+          :disabled="editorBusy"
           @click="save(true)"
         >
           保存并生效

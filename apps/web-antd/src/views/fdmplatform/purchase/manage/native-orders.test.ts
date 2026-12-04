@@ -901,6 +901,8 @@ describe('purchase extras persistence and unsaved navigation', () => {
     mocks.exportOrder.mockResolvedValue({ ...draft, exports: [file] });
     mocks.download.mockResolvedValue(new Blob());
     const { host } = await mount(location);
+    expect(host.textContent).not.toContain('导出未确认稿（Excel）');
+    expect(host.textContent).toContain('导出记录与盖章件');
     click(host, '修改附加资料');
     await settle();
     click(host, '导出未确认稿（PDF）');

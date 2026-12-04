@@ -825,6 +825,18 @@ async function refreshContinuationContract() {
       message.warning(`合同资料刷新失败：${errorText(error)}`);
   }
 }
+function editorAttachmentRemoved(latest?: Contract) {
+  if (
+    latest &&
+    latest.id === props.contract?.id &&
+    latest.version >= props.contract.version
+  ) {
+    documentUpdated(latest);
+    return;
+  }
+  void loadFiles();
+  if (!latest) void refreshContinuationContract();
+}
 function specCorrectionSaved(value: Contract) {
   specCorrectionOpen.value = false;
   if (!props.open || props.contract?.id !== value.id) return;
@@ -2113,6 +2125,7 @@ async function download(file: { id: string; name: string }) {
     :contract="contract"
     :directory="directory"
     :master="master"
+    @attachment-removed="editorAttachmentRemoved"
     @close="editorOpen = false"
     @company-changed="documentUpdated"
     @saved="

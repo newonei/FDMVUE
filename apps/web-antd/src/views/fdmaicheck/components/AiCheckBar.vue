@@ -21,12 +21,24 @@ function select(value: DrawerFilter) {
 
 const seg = computed(() => segments(props.list));
 const title = computed(() => headline(props.list));
-const allPass = computed(
-  () =>
-    props.list.total > 0 &&
-    props.list.tally.PASS === props.list.total &&
-    props.list.openIssues.length === 0,
-);
+const filters = computed(() => {
+  const { openIssues, tally, total } = props.list;
+  if (total > 0 && tally.PASS === total && openIssues.length === 0) {
+    return [
+      { count: total, label: '全部通过', tone: 'pass', value: 'PASS' as const },
+    ];
+  }
+
+  return [
+    { count: total, label: '查看全部', tone: 'all', value: 'ALL' as const },
+    ...RESULT_ORDER.filter((result) => tally[result] > 0).map((result) => ({
+      count: tally[result],
+      label: RESULT_META[result].label,
+      tone: RESULT_META[result].tone,
+      value: result,
+    })),
+  ];
+});
 </script>
 
 <template>
@@ -39,47 +51,27 @@ const allPass = computed(
         <i class="u" :style="{ width: seg.unknown }"></i>
         <i class="p" :style="{ width: seg.pass }"></i>
       </span>
-      <span v-if="allPass" class="bar-counts">
+      <div class="bar-counts" role="group" aria-label="按检查结果筛选">
         <button
+          v-for="item in filters"
+          :key="item.value"
           type="button"
-          class="bar-filter p"
-          :class="{ 'is-active': filter === 'PASS' }"
-          :aria-pressed="filter === 'PASS'"
-          title="筛选通过的检查点，再次点击恢复全部"
-          @click="select('PASS')"
+          class="bar-filter"
+          :class="`is-${item.tone}`"
+          :aria-label="`${item.label} ${item.count} 项`"
+          :aria-pressed="filter === item.value"
+          :title="
+            item.value === 'ALL'
+              ? '查看全部检查点'
+              : '查看对应检查点，再次点击恢复全部'
+          "
+          @click="select(item.value)"
         >
-          ✓ {{ list.total }} 项全部通过
+          <span>{{ item.label }}</span>
+          <span class="bar-count">{{ item.count }}</span>
+          <span class="bar-chevron" aria-hidden="true"></span>
         </button>
-      </span>
-      <span v-else class="bar-counts">
-        <button
-          type="button"
-          class="bar-filter bar-total"
-          :class="{ 'is-active': filter === 'ALL' }"
-          :aria-pressed="filter === 'ALL'"
-          title="查看全部检查点"
-          @click="select('ALL')"
-        >
-          共 {{ list.total }} 项
-        </button>
-        <template v-for="r in RESULT_ORDER" :key="r">
-          <button
-            v-if="list.tally[r]"
-            type="button"
-            class="bar-filter"
-            :class="[
-              `is-${RESULT_META[r].tone}`,
-              { 'is-active': filter === r },
-            ]"
-            :aria-pressed="filter === r"
-            :title="`筛选${RESULT_META[r].label}的检查点，再次点击恢复全部`"
-            @click="select(r)"
-          >
-            {{ RESULT_META[r].mark }} {{ RESULT_META[r].label }}
-            {{ list.tally[r] }}
-          </button>
-        </template>
-      </span>
+      </div>
     </template>
     <span v-if="title" class="bar-headline" :title="title">{{ title }}</span>
     <span v-else-if="summary" class="bar-headline muted" :title="summary">{{
@@ -134,31 +126,61 @@ const allPass = computed(
 .bar-counts {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 6px;
+  min-width: 0;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
-.bar-total {
-  color: var(--ant-color-text-secondary, #595959);
-}
-
 .bar-filter {
-  padding: 0 3px;
+  --filter-text: hsl(var(--foreground, 0 0% 16%));
+  --filter-surface: var(--ant-color-bg-container, hsl(var(--card, 0 0% 100%)));
+  --filter-accent: #536174;
+
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  padding: 3px 8px;
   font: inherit;
+  font-weight: 600;
+  line-height: 18px;
+  color: color-mix(in srgb, var(--filter-accent) 65%, var(--filter-text));
+  white-space: nowrap;
   cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 3px;
+  background-color: color-mix(
+    in srgb,
+    var(--filter-surface) 89%,
+    var(--filter-accent)
+  );
+  border: 1px solid
+    color-mix(in srgb, var(--filter-surface) 38%, var(--filter-accent));
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s;
 }
 
-.bar-filter:hover,
-.bar-filter.is-active {
-  background: var(--ant-color-fill-secondary, rgb(0 0 0 / 6%));
+.bar-filter:hover {
+  background-color: color-mix(
+    in srgb,
+    var(--filter-surface) 81%,
+    var(--filter-accent)
+  );
+  border-color: var(--filter-accent);
+  box-shadow: 0 2px 4px rgb(15 23 42 / 16%);
 }
 
-.bar-filter.is-active {
-  box-shadow: inset 0 -2px currentcolor;
+.bar-filter[aria-pressed='true'] {
+  color: #fff;
+  background-color: var(--filter-accent);
+  border-color: var(--filter-accent);
+}
+
+.bar-filter[aria-pressed='true']:hover {
+  background-color: color-mix(in srgb, var(--filter-accent) 90%, #000);
 }
 
 .bar-filter:focus-visible {
@@ -166,30 +188,51 @@ const allPass = computed(
   outline-offset: 2px;
 }
 
-.bar-counts .is-fail {
-  color: var(--ant-color-error, #ff4d4f);
+.bar-filter.is-all {
+  --filter-accent: #075fca;
 }
 
-.bar-counts .is-warn {
-  color: var(--ant-color-warning-text, #d48806);
+.bar-filter.is-fail {
+  --filter-accent: #b42632;
 }
 
-.bar-counts .is-unknown {
-  color: var(--ant-geekblue-6, #2f54eb);
+.bar-filter.is-warn {
+  --filter-accent: #8e4c06;
 }
 
-.bar-counts .p,
-.bar-counts .is-pass {
-  color: var(--ant-color-success, #52c41a);
+.bar-filter.is-unknown {
+  --filter-accent: #3549b6;
 }
 
-.bar-counts .is-pending,
-.bar-counts .is-na {
-  color: var(--ant-color-text-tertiary, #8c8c8c);
+.bar-filter.is-pass {
+  --filter-accent: #24713d;
+}
+
+.bar-count {
+  min-width: 18px;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  background-color: color-mix(in srgb, var(--filter-accent) 16%, transparent);
+  border-radius: 4px;
+}
+
+.bar-filter[aria-pressed='true'] .bar-count {
+  background-color: rgb(255 255 255 / 22%);
+}
+
+.bar-chevron {
+  width: 6px;
+  height: 6px;
+  margin-inline: 1px 2px;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
 }
 
 .bar-headline {
-  flex: 1 1 200px;
+  flex: 1 1 160px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -23,6 +23,7 @@ import CreationAttachments from './CreationAttachments.vue';
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
+  deleteAttachment: vi.fn(),
   getAccess: vi.fn(),
   getAttachments: vi.fn(),
   getContract: vi.fn(),
@@ -37,6 +38,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('#/api/fdmplatform', () => ({
   contractAction: mocks.activate,
+  deleteAttachment: mocks.deleteAttachment,
   getAccess: mocks.getAccess,
   getAttachments: mocks.getAttachments,
   getContract: mocks.getContract,
@@ -220,9 +222,25 @@ vi.mock('ant-design-vue', () => {
     },
   });
   const table = defineComponent({
-    props: { dataSource: { type: Array, default: () => [] } },
-    setup(props) {
-      return () => h('div', {}, JSON.stringify(props.dataSource ?? []));
+    props: {
+      columns: {
+        type: Array as PropType<{ key?: string }[]>,
+        default: () => [],
+      },
+      dataSource: { type: Array, default: () => [] },
+    },
+    setup(props, ctx) {
+      return () => {
+        const column = props.columns.find(({ key }) => key === 'action');
+        return h('div', {}, [
+          JSON.stringify(props.dataSource),
+          ...(column
+            ? props.dataSource.map((record) =>
+                ctx.slots.bodyCell?.({ column, record }),
+              )
+            : []),
+        ]);
+      };
     },
   });
   return {
@@ -341,6 +359,7 @@ beforeEach(() => {
   mocks.create.mockReset();
   mocks.update.mockReset();
   mocks.activate.mockReset();
+  mocks.deleteAttachment.mockReset().mockResolvedValue(true);
   mocks.getAttachments.mockReset().mockResolvedValue({ items: [] });
   mocks.getContract.mockReset();
   mocks.counter = 0;
@@ -619,6 +638,118 @@ describe('business creation attachment queues', () => {
       [file],
     );
   });
+  it.each([false, true])(
+    'removes a linked draft attachment while keeping unsaved edits (concurrent update: %s)',
+    async (concurrentUpdate) => {
+      const draft = {
+        id: 'draft',
+        version: 2,
+        businessVersion: 1,
+        status: 'DRAFT',
+        name: '测试合同草稿',
+        companyId: 1,
+        customerId: 'customer',
+        ownerUserId: 7,
+        productCategory: 'YOGA',
+        attachmentIds: ['linked-file', 'protected-file'],
+        items: [
+          {
+            id: 'line-1',
+            skuId: 'sku-a',
+            skuName: '测试产品',
+            quantity: '1',
+            unitPrice: '10',
+            attachmentIds: ['linked-file', 'protected-file'],
+            attachmentPurposes: {
+              'linked-file': 'ARTWORK',
+              'protected-file': 'REFERENCE',
+            },
+          },
+        ],
+      };
+      const latest = {
+        ...draft,
+        version: 3,
+        businessVersion: concurrentUpdate ? 2 : 1,
+        attachmentIds: ['protected-file'],
+      };
+      mocks.getContract.mockResolvedValue(latest);
+      mocks.update.mockResolvedValue({ ...latest, version: 4 });
+      mocks.getAttachments.mockResolvedValue({
+        items: [
+          {
+            id: 'linked-file',
+            name: '可删附件.pdf',
+            category: 'SALES',
+            size: 100,
+            canDelete: true,
+          },
+          {
+            id: 'protected-file',
+            name: '受保护附件.pdf',
+            category: 'SALES',
+            size: 100,
+            canDelete: false,
+          },
+        ],
+      });
+      const onAttachmentRemoved = vi.fn();
+      const view = mount(ContractEditor, {
+        contract: draft,
+        master: [],
+        onAttachmentRemoved,
+        open: false,
+      });
+      view.props.open = true;
+      const deleteButton = (name: string) =>
+        view.host.querySelector<HTMLButtonElement>(
+          `[aria-label="删除附件 ${name}"]`,
+        );
+      await vi.waitFor(() => expect(deleteButton('可删附件.pdf')).toBeTruthy());
+      expect(deleteButton('受保护附件.pdf')).toBeNull();
+      await fill(view.host, '内部单号', '编辑中的合同');
+      deleteButton('可删附件.pdf')!.click();
+      await vi.waitFor(() =>
+        expect(onAttachmentRemoved).toHaveBeenCalledWith(latest),
+      );
+      expect(mocks.deleteAttachment).toHaveBeenCalledExactlyOnceWith(
+        draft.id,
+        'linked-file',
+      );
+      const attachments = view.host.querySelector('[aria-label="已上传附件"]');
+      expect(attachments?.textContent).not.toContain('可删附件.pdf');
+      expect(attachments?.textContent).toContain('受保护附件.pdf');
+
+      clickText(view.host, '保存草稿');
+      await vi.waitFor(() =>
+        expect(view.host.textContent?.includes('合同已变更')).toBe(
+          concurrentUpdate,
+        ),
+      );
+      const expectedUpdate = [
+        draft.id,
+        'UPDATE_CONTRACT',
+        latest.version,
+        expect.any(String),
+        expect.objectContaining({
+          name: '编辑中的合同',
+          attachmentIds: ['protected-file'],
+          items: [
+            expect.objectContaining({
+              attachmentIds: ['protected-file'],
+              attachmentPurposes: { 'protected-file': 'REFERENCE' },
+            }),
+          ],
+        }),
+        [],
+      ];
+      await vi.waitFor(() =>
+        expect(mocks.update.mock.calls).toEqual(
+          concurrentUpdate ? [] : [expectedUpdate],
+        ),
+      );
+    },
+  );
   it('disables closing and file edits while contract plus attachments are saving', async () => {
     let resolve!: (value: unknown) => void;
     mocks.create.mockReturnValue(

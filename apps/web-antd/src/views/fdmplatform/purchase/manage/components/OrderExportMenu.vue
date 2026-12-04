@@ -10,7 +10,7 @@ const props = defineProps<{
   unconfirmed: boolean;
 }>();
 const emit = defineEmits<{
-  export: [format: 'PDF' | 'XLSX'];
+  export: [format: 'PDF'];
   files: [];
   notReady: [];
 }>();
@@ -21,10 +21,6 @@ const items = computed(() => [
           key: 'PDF',
           label: props.unconfirmed ? '导出未确认稿（PDF）' : '导出为 PDF',
         },
-        {
-          key: 'XLSX',
-          label: props.unconfirmed ? '导出未确认稿（Excel）' : '导出为 Excel',
-        },
         { type: 'divider' as const },
       ]
     : []),
@@ -32,7 +28,7 @@ const items = computed(() => [
 ]);
 function pick(key: string) {
   if (key === 'files') emit('files');
-  else if (key === 'PDF' || key === 'XLSX') emit('export', key);
+  else if (key === 'PDF') emit('export', key);
 }
 </script>
 

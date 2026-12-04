@@ -178,6 +178,19 @@ describe('stable related-document navigation', () => {
       query: { contractId: 'contract-a', documentId: 'task-a', queue: 'tasks' },
     });
   });
+  it('uses the sales department receipt workspace for links from sales pages', () => {
+    const receipt = documentTarget('receipts', 'contract-a', 'receipt-a')!;
+    expect(navigationRoute(receipt, '/neixiao/platform-customers')).toEqual({
+      path: '/neixiao/platform-receipts',
+      query: { contractId: 'contract-a', documentId: 'receipt-a' },
+    });
+    expect(navigationRoute(receipt, '/fdmwaimao/platform-contracts').path).toBe(
+      '/fdmwaimao/platform-receipts',
+    );
+    expect(navigationRoute(receipt, '/caiwu/platform-receipts').path).toBe(
+      '/caiwu/platform-receipts',
+    );
+  });
   it('supports contract and all real master detail routes', () => {
     expect(navigationRoute(contractTarget('contract-a')!).query).toEqual({
       contractId: 'contract-a',

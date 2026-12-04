@@ -53,7 +53,7 @@ import {
   transferStatusLabel,
   transferStatusOptions,
 } from '../purchase/request-transfer';
-import { channelFilter } from '../sales-channel';
+import { channelFilter, salesChannelOf } from '../sales-channel';
 import {
   contractRecordAiCheckTypes,
   documentRowAiReviewTarget,
@@ -98,6 +98,7 @@ import '../components/compact-tables.css';
 
 const props = defineProps<{
   kind: DocumentKind;
+  readOnly?: boolean;
   /** 外贸 / 内销部门的列表只看本业务线；不传不分业务线 */
   salesChannel?: SalesChannel;
 }>();
@@ -153,6 +154,11 @@ const config = computed(() =>
     : procurementDocumentDefinition(props.kind, procurementQueue.value),
 );
 const contractId = computed(() => queryContractId(route.query.contractId));
+const listSalesChannel = computed(() =>
+  props.readOnly
+    ? props.salesChannel
+    : channelFilter(props.salesChannel, contractId.value),
+);
 const contractLabel = ref('');
 const directory = ref<Directory>();
 const records = ref<DocumentRow[]>([]);
@@ -287,6 +293,13 @@ async function locateDocument() {
       locatedQuery = undefined;
       return;
     }
+    if (
+      props.readOnly &&
+      props.salesChannel &&
+      salesChannelOf(contract.businessType) !== props.salesChannel
+    ) {
+      throw new Error('该回款记录不属于当前业务线');
+    }
     selectedRow.value = resolveDocumentRow(
       contract,
       effectiveKind.value,
@@ -357,7 +370,11 @@ const {
 );
 /** 已改到工序库存的动作不再在列表上新建 */
 const createActions = computed(() =>
-  config.value.create.filter((action) => !RETIRED_STOCK_ACTIONS.has(action)),
+  props.readOnly
+    ? []
+    : config.value.create.filter(
+        (action) => !RETIRED_STOCK_ACTIONS.has(action),
+      ),
 );
 const handoff = computed(() =>
   purchaseInvoice.value ? undefined : factoryHandoff[effectiveKind.value],
@@ -537,7 +554,7 @@ async function load() {
           : undefined,
       contractId: contractId.value,
       pendingCompletion: completionFilter(scope.value),
-      salesChannel: channelFilter(props.salesChannel, contractId.value),
+      salesChannel: listSalesChannel.value,
       oldestFirst: updateOrder.value === 'ASC' || undefined,
     });
     if (current === sequence) {
@@ -561,7 +578,7 @@ async function loadPendingTotal() {
       pageSize: 1,
       contractId: contractId.value,
       pendingCompletion: true,
-      salesChannel: channelFilter(props.salesChannel, contractId.value),
+      salesChannel: listSalesChannel.value,
     });
     if (current === pendingSequence) pendingTotal.value = result.total;
   } catch {
@@ -582,7 +599,12 @@ async function loadContext() {
     try {
       const current = contractId.value;
       const contract = await getContract(current);
-      if (current === contractId.value)
+      if (
+        current === contractId.value &&
+        (!props.readOnly ||
+          !props.salesChannel ||
+          salesChannelOf(contract.businessType) === props.salesChannel)
+      )
         contractLabel.value = displayContract(contract);
     } catch (error) {
       pageError.value = errorText(error);
@@ -734,7 +756,7 @@ onMounted(async () => {
           ? documentDefinitions.tasks.title
           : config.title
     "
-    :description="handoff?.note ?? config.description"
+    :description="readOnly ? undefined : (handoff?.note ?? config.description)"
   >
     <Card>
       <Space direction="vertical" size="middle" style="width: 100%">
@@ -790,7 +812,11 @@ onMounted(async () => {
           />
           <Input.Search
             v-model:value="keyword"
-            placeholder="搜索内部单号、主题、客户或单据内容"
+            :placeholder="
+              readOnly
+                ? '搜索客户、合同号或到账日期（YYYY-MM-DD）'
+                : '搜索内部单号、主题、客户或单据内容'
+            "
             style="width: 310px"
             allow-clear
             @search="search"
@@ -968,6 +994,7 @@ onMounted(async () => {
               <Space wrap size="small">
                 <Button
                   v-if="
+                    !readOnly &&
                     documentListNextStep(effectiveKind, record as DocumentRow)
                       .action
                   "
@@ -984,6 +1011,7 @@ onMounted(async () => {
                 </Button>
                 <Button
                   v-if="
+                    !readOnly &&
                     effectiveKind === 'receipts' &&
                     !record.standaloneId &&
                     !record.blockReasons?.length &&
@@ -998,6 +1026,7 @@ onMounted(async () => {
               </Space>
               <div
                 v-if="
+                  !readOnly &&
                   documentListNextStep(effectiveKind, record as DocumentRow)
                     .hint
                 "
@@ -1023,12 +1052,14 @@ onMounted(async () => {
       :id="selectedStandaloneId"
       :open="Boolean(selectedStandaloneId) && routeActive"
       :kind="effectiveKind"
+      :read-only="readOnly"
       @close="closeDetail"
       @updated="refreshDocuments"
     /><RecordDetail
       :open="detailOpen && routeActive"
       :kind="effectiveKind"
       :row="selectedRow"
+      :read-only="readOnly"
       @close="closeDetail"
       @updated="refreshDocuments"
     /><DocumentAction

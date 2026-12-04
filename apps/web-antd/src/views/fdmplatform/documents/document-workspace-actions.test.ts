@@ -67,14 +67,20 @@ vi.mock('./RecordDetail.vue', () => ({
   default: defineComponent({
     props: {
       open: Boolean,
+      readOnly: Boolean,
       row: { type: Object as PropType<DocumentRow>, default: undefined },
     },
     emits: ['close', 'updated'],
     setup: (props, ctx) => () =>
       props.open
-        ? h('section', { 'data-detail': props.row?.id }, [
-            h('button', { onClick: () => ctx.emit('close') }, '关闭详情'),
-          ])
+        ? h(
+            'section',
+            {
+              'data-detail': props.row?.id,
+              'data-read-only': props.readOnly,
+            },
+            [h('button', { onClick: () => ctx.emit('close') }, '关闭详情')],
+          )
         : null,
   }),
 }));
@@ -212,6 +218,7 @@ async function mountWorkspace(
   kind: DocumentKind = 'tasks',
   query = '?queue=tasks',
   salesChannel?: SalesChannel,
+  readOnly = false,
 ) {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -225,7 +232,7 @@ async function mountWorkspace(
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp({
-    render: () => h(DocumentWorkspace, { kind, salesChannel }),
+    render: () => h(DocumentWorkspace, { kind, salesChannel, readOnly }),
   });
   app.use(router);
   app.mount(host);
@@ -273,6 +280,66 @@ afterEach(() => {
 });
 
 describe('document list shortcuts and retained context', () => {
+  it('keeps department receipts read-only and retains the line filter with a linked contract', async () => {
+    const receipt: DocumentRow = {
+      ...row(),
+      id: 'receipt-a',
+      allowedActions: ['CANCEL_RECEIPT', 'CONFIRM_RECEIPT'],
+      record: { id: 'receipt-a', kind: 'PAYMENT', status: 'PENDING' },
+    };
+    mocks.page.mockResolvedValue({ list: [receipt], total: 1 });
+    mocks.contract.mockResolvedValue({
+      id: 'contract-a',
+      code: 'HT-001',
+      name: '内销合同',
+      businessType: 'DOMESTIC',
+    });
+    const { host } = await mountWorkspace(
+      'receipts',
+      '?contractId=contract-a',
+      'DOMESTIC',
+      true,
+    );
+    expect(mocks.page).toHaveBeenCalledWith(
+      'receipt-records',
+      expect.objectContaining({
+        contractId: 'contract-a',
+        salesChannel: 'DOMESTIC',
+      }),
+    );
+    expect(host.textContent).not.toContain('新建回款记录');
+    expect(host.textContent).not.toContain('撤销登记');
+    button(host, '查看详情').click();
+    await settle();
+    expect(
+      host.querySelector('[data-detail="receipt-a"][data-read-only="true"]'),
+    ).not.toBeNull();
+  });
+
+  it('does not open a cross-line receipt from a direct link in the sales menu', async () => {
+    mocks.page.mockResolvedValue({ list: [], total: 0 });
+    mocks.contract.mockResolvedValue({
+      id: 'contract-a',
+      code: 'HT-001',
+      name: '内销合同',
+      businessType: 'DOMESTIC',
+      finance: {
+        receipts: [{ id: 'receipt-a', kind: 'PAYMENT', status: 'PENDING' }],
+      },
+    });
+    const { host } = await mountWorkspace(
+      'receipts',
+      '?contractId=contract-a&documentId=receipt-a',
+      'FOREIGN',
+      true,
+    );
+    expect(host.querySelector('[data-detail]')).toBeNull();
+    expect(host.textContent).not.toContain('内销合同');
+    expect(
+      host.querySelector('[message*="该回款记录不属于当前业务线"]'),
+    ).not.toBeNull();
+  });
+
   it('shows the contract creator as the salesperson even with saved column settings', async () => {
     const settingsKey =
       'fdm-list-table:documents:purchase-requests:FOREIGN::anonymous';

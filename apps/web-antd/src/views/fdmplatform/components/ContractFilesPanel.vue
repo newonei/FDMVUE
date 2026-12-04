@@ -63,6 +63,7 @@ const props = defineProps<{
   error: string;
   listing?: ContractFileListing;
   loading: boolean;
+  readOnly?: boolean;
   /** 合同详情可上传合同资料；单据详情里仅查看 */
   uploadable?: boolean;
 }>();
@@ -582,12 +583,12 @@ const columns = [
               : undefined
           "
           :rename="
-            contractFileRenamable(record as ContractFile)
+            !readOnly && contractFileRenamable(record as ContractFile)
               ? () => startRename(record as ContractFile)
               : undefined
           "
           :remove="
-            record.canDelete
+            !readOnly && record.canDelete
               ? () => removeFileRecord(record as ContractFile)
               : undefined
           "

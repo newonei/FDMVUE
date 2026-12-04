@@ -136,6 +136,12 @@ export function navigationRoute(
   query: Record<string, string>;
 } {
   const location = targetRoute(target);
+  if (location.path === documentDefinitions.receipts.route) {
+    const department = fromPath?.split('/')[1];
+    if (department === 'fdmwaimao' || department === 'neixiao') {
+      return { ...location, path: `/${department}/platform-receipts` };
+    }
+  }
   return target.type === 'contract' && target.salesChannel
     ? location
     : channelRoute(location, fromPath);

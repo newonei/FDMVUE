@@ -84,6 +84,7 @@ const props = defineProps<{
   id?: string;
   kind?: DocumentKind;
   open: boolean;
+  readOnly?: boolean;
 }>();
 const emit = defineEmits<{ close: []; updated: [BusinessDocument] }>();
 const route = useOwnedRoute();
@@ -171,11 +172,12 @@ const title = computed(() => {
   const subject = purchaseTitle.value ?? subjectOf(detail, '');
   return subject ? `${type} · ${subject}` : type;
 });
-const actions = computed(
-  () =>
-    view.value?.allowedActions.filter((action) =>
-      businessDocumentActionTitle(action),
-    ) ?? [],
+const actions = computed(() =>
+  props.readOnly
+    ? []
+    : (view.value?.allowedActions.filter((action) =>
+        businessDocumentActionTitle(action),
+      ) ?? []),
 );
 const record = computed(() => view.value?.record);
 const aiCheckType = computed(() =>
@@ -754,7 +756,7 @@ async function submit(
           </Card>
           <Card title="单据附件" size="small">
             <Alert v-if="fileError" type="error" :message="fileError" /><Button
-              v-if="attachments?.canUpload"
+              v-if="!readOnly && attachments?.canUpload"
               :disabled="saving || !attachments.enabled"
               @click="fileInput?.click()"
               @paste="pasteFile"
@@ -762,7 +764,7 @@ async function submit(
               上传附件
             </Button>
             <span
-              v-if="attachments?.canUpload && attachments.enabled"
+              v-if="!readOnly && attachments?.canUpload && attachments.enabled"
               :tabindex="saving ? undefined : 0"
               class="ml-2 text-muted-foreground text-xs"
               @paste="pasteFile"
@@ -810,12 +812,12 @@ async function submit(
                       : undefined
                   "
                   :rename="
-                    attachments?.canUpload
+                    !readOnly && attachments?.canUpload
                       ? () => startRename(file as BusinessDocumentFile)
                       : undefined
                   "
                   :remove="
-                    file.canDelete
+                    !readOnly && file.canDelete
                       ? () => removeUploadedFile(file as BusinessDocumentFile)
                       : undefined
                   "

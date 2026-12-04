@@ -109,6 +109,7 @@ const props = defineProps<{
   initialContract?: Contract;
   kind: DocumentKind;
   open: boolean;
+  readOnly?: boolean;
   row?: DocumentRow;
 }>();
 const emit = defineEmits<{
@@ -317,7 +318,10 @@ const drawerTitle = computed(() =>
 );
 const actions = computed(() =>
   config.value.actions
-    .filter((action) => contract.value?.allowedActions.includes(action))
+    .filter(
+      (action) =>
+        !props.readOnly && contract.value?.allowedActions.includes(action),
+    )
     .filter((action) => {
       if (props.kind === 'receipts' && record.value?.status === 'CANCELLED')
         return false;
@@ -728,7 +732,7 @@ function close() {
   if (!childOpen.value) emit('close');
 }
 const related = computed(() =>
-  record.value
+  !props.readOnly && record.value
     ? relatedCreations(props.kind, record.value).filter(
         (entry) =>
           contract.value?.allowedActions.includes(entry.action) &&
@@ -1030,6 +1034,7 @@ const mainAction = computed(() => {
           :directory="directory"
           :error="attachmentError"
           :loading="contractFilesLoading"
+          :read-only="readOnly"
           @refresh="loadFiles"
           @removed="load"
         />
@@ -1043,7 +1048,7 @@ const mainAction = computed(() => {
           :categories="
             historicalRequest ? [] : (attachments?.uploadCategories ?? [])
           "
-          :read-only="!!historicalRequest"
+          :read-only="readOnly || !!historicalRequest"
           :default-category="
             ['receipts', 'refunds'].includes(kind) ? 'RECEIPT' : undefined
           "
