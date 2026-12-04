@@ -1079,7 +1079,7 @@ const drawerTitle = computed(() => {
           :message="`被退回：${returnReason || '请修改后重新提交。'}`"
         />
         <DocumentApprovalCustomizationControl
-          v-if="open && showApprovalEditor"
+          v-if="open && showApprovalEditor && !showReimbursementEditor"
           v-model="approvalCustomization"
           :disabled="busy || childOpen"
           :existing="record?.approvalCustomization"
@@ -1096,7 +1096,18 @@ const drawerTitle = computed(() => {
           :saving="busy || approvalOpen"
           @save="(payload) => save(payload)"
           @submit="submitDocument"
-        />
+        >
+          <template #approval>
+            <DocumentApprovalCustomizationControl
+              v-if="open"
+              v-model="approvalCustomization"
+              :disabled="busy || childOpen"
+              :existing="record?.approvalCustomization"
+              :preview="previewApproval"
+              @visibility-change="approvalOpen = $event"
+            />
+          </template>
+        </ReimbursementForm>
         <ReimbursementDetail
           v-else-if="record && type === 'REIMBURSEMENT'"
           :record="record"

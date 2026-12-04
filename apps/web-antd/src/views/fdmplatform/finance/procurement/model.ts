@@ -265,7 +265,7 @@ export function financePayload(
       expenses: value.expenses.map((row) => ({
         id: row.id,
         sourceKey: row.sourceKey,
-        category: row.category,
+        category: row.category || undefined,
         evidenceRefs: [...row.evidenceRefs],
         remark: row.remark,
         amount: row.amount || undefined,

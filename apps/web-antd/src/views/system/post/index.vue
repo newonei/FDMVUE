@@ -27,6 +27,7 @@ import {
 import { $t } from '#/locales';
 
 import { useGridColumns, useGridFormSchema } from './data';
+import AssignRoleForm from './modules/assign-role-form.vue';
 import Form from './modules/form.vue';
 
 const router = useRouter();
@@ -34,6 +35,11 @@ const hrDirectory = computed(() => router.currentRoute.value.path.startsWith('/r
 const narrow = useMediaQuery('(max-width: 700px)');
 const access = useAccessStore();
 const { hasAccessByCodes } = useAccess();
+const canAssignRoles = computed(
+  () =>
+    hasAccessByCodes(['system:permission:assign-user-role']) &&
+    hasAccessByCodes(['system:post:update']),
+);
 const userManagementMenu = computed(() => {
   const route = { name: 'SystemUser' };
   if (hasAccessByCodes(['system:user:query']) && router.hasRoute(route.name)) {
@@ -128,6 +134,13 @@ const [FormModal, formModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
+const [AssignRoleModal, assignRoleModalApi] = useVbenModal<SystemPostApi.Post>(
+  {
+    connectedComponent: AssignRoleForm,
+    destroyOnClose: true,
+  },
+);
+
 /** 刷新表格 */
 function handleRefresh() {
   gridApi.query();
@@ -195,7 +208,11 @@ const [Grid, gridApi] = useVbenVxeGrid({
     schema: useGridFormSchema(),
   },
   gridOptions: {
-    columns: useGridColumns(hrDirectory.value, narrow.value),
+    columns: useGridColumns(
+      hrDirectory.value,
+      narrow.value,
+      canAssignRoles.value,
+    ),
     height: 'auto',
     keepSource: true,
     proxyConfig: {
@@ -233,14 +250,19 @@ const [Grid, gridApi] = useVbenVxeGrid({
     checkboxChange: handleRowCheckboxChange,
   },
 });
-watch(narrow, (value) => {
-  if (hrDirectory.value) gridApi.setGridOptions({ columns: useGridColumns(true, value) });
+watch([narrow, canAssignRoles], ([isNarrow, canAssign], [, couldAssign]) => {
+  if (hrDirectory.value || canAssign !== couldAssign) {
+    gridApi.setGridOptions({
+      columns: useGridColumns(hrDirectory.value, isNarrow, canAssign),
+    });
+  }
 });
 </script>
 
 <template>
   <component :is="hrDirectory ? HrmWorkspace : Page" auto-content-height v-bind="hrDirectory ? { section:'组织与任职', title:'岗位管理' } : {}">
     <FormModal @success="handleRefresh" />
+    <AssignRoleModal />
     <div v-if="hrDirectory" class="post-figures" aria-label="本页岗位概况">
       <div><small>本页目录岗位</small><strong>{{ directoryReady ? pagePostIds.length : '—' }}</strong></div>
       <div><small>本页已有主岗人员的岗位</small><strong>{{ assignedPosts ?? '—' }}</strong></div>
@@ -330,6 +352,12 @@ watch(narrow, (value) => {
               auth: ['fdmhrm:employee:query'],
               ifShow: canViewRoster,
               onClick: openRoster.bind(null, row),
+            },
+            {
+              label: '分配角色',
+              type: 'link',
+              ifShow: canAssignRoles,
+              onClick: () => assignRoleModalApi.setData(row).open(),
             },
             {
               label: $t('common.edit'),

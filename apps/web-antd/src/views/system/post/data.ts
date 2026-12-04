@@ -103,7 +103,11 @@ export function useGridFormSchema(): VbenFormSchema[] {
 }
 
 /** 列表的字段 */
-export function useGridColumns(hrDirectory = false, narrow = false): VxeTableGridOptions['columns'] {
+export function useGridColumns(
+  hrDirectory = false,
+  narrow = false,
+  canAssignRoles = false,
+): VxeTableGridOptions['columns'] {
   const columns: NonNullable<VxeTableGridOptions['columns']> = [
     { type: 'checkbox', width: 40 },
     {
@@ -158,7 +162,7 @@ export function useGridColumns(hrDirectory = false, narrow = false): VxeTableGri
     },
     {
       title: '操作',
-      width: 300,
+      width: canAssignRoles ? 360 : 300,
       fixed: 'right',
       slots: { default: 'actions' },
     },
@@ -168,7 +172,9 @@ export function useGridColumns(hrDirectory = false, narrow = false): VxeTableGri
     const priority = ['checkbox', 'name', 'code', 'status', 'primaryCount', 'secondaryCount', 'sort', 'remark', 'id', 'createTime', 'actions'];
     const columnKey = (col: (typeof columns)[number]) => String(col.field ?? col.slots?.default ?? col.type);
     return columns.map(col => {
-      if (narrow && col.slots?.default === 'actions') return { ...col, fixed: undefined, width: 255 };
+      if (narrow && col.slots?.default === 'actions') {
+        return { ...col, fixed: undefined, width: canAssignRoles ? 320 : 255 };
+      }
       if (['id', 'code'].includes(String(col.field))) return { ...col, minWidth: 110 };
       if (col.field === 'name') return { ...col, minWidth: 150 };
       return col;

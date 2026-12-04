@@ -136,7 +136,7 @@ vi.mock('./ReimbursementForm.vue', () => ({
   default: defineComponent({
     props: { saving: Boolean },
     emits: ['save', 'submit'],
-    setup(props, { expose, emit }) {
+    setup(props, { expose, emit, slots }) {
       const payload = () => ({
         name: '报销申请',
         expenses: [
@@ -183,6 +183,7 @@ vi.mock('./ReimbursementForm.vue', () => ({
             },
             '保存报销草稿',
           ),
+          slots.approval?.(),
         ]);
     },
   }),
@@ -436,6 +437,26 @@ beforeEach(() => {
   });
 });
 describe('专用报销表单保存和提交', () => {
+  it('从报销表单内的审批区预览当前草稿', async () => {
+    mocks.previewApproval.mockResolvedValueOnce(null);
+    const host = await mount({ type: 'REIMBURSEMENT', recordId: undefined });
+
+    click(host.querySelector('[data-reimbursement-form]')!, '编辑审批流程');
+
+    await vi.waitFor(() =>
+      expect(mocks.previewApproval).toHaveBeenCalledWith('REIMBURSEMENT', {
+        name: '报销申请',
+        expenses: [
+          {
+            sourceKey: 'line-1',
+            amount: '100',
+            evidenceRefs: ['saved-voucher'],
+          },
+        ],
+      }),
+    );
+  });
+
   it('一次点击保存报销与行凭证后提交，使用保存后的版本并展示生效状态，成功不误报关闭未保存', async () => {
     mocks.pending = [
       new File(['line voucher'], 'taxi.pdf'),

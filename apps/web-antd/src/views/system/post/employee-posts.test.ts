@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   getPostPage: vi.fn(),
   hrmGet: vi.fn(),
   getUserPage: vi.fn(),
+  openModal: vi.fn(),
 }));
 vi.mock('@vben/access', () => ({
   useAccess: () => ({
@@ -44,6 +45,7 @@ vi.mock('../user/data', () => ({
   useGridFormSchema: () => [],
 }));
 vi.mock('./modules/form.vue', () => ({ default: {} }));
+vi.mock('./modules/assign-role-form.vue', () => ({ default: {} }));
 vi.mock('../user/modules/form.vue', () => ({ default: {} }));
 vi.mock('../user/modules/assign-role-form.vue', () => ({ default: {} }));
 vi.mock('../user/modules/import-form.vue', () => ({ default: {} }));
@@ -58,7 +60,10 @@ vi.mock('@vben/common-ui', () => ({
         h('main', slots.default?.()),
   ),
   DocAlert: { render: () => null },
-  useVbenModal: () => [{ render: () => null }, {}],
+  useVbenModal: () => [
+    { render: () => null },
+    { setData: (data: unknown) => ({ open: () => api.openModal(data) }) },
+  ],
 }));
 vi.mock('ant-design-vue', async (original) => ({
   ...(await original<typeof import('ant-design-vue')>()),
@@ -293,6 +298,29 @@ it('从启用岗位带入新任职，停用岗位没有分岗操作',async()=>{
   const buttons=[...root.querySelectorAll('button')].filter(b=>b.textContent?.includes('为此岗位分岗'));
   expect(buttons).toHaveLength(1);buttons[0]!.click();
   await vi.waitFor(()=>expect(router.currentRoute.value.query).toEqual({action:'import-roster',postId:'9'}));
+});
+
+it.each(['system:permission:assign-user-role', 'system:post:update'])(
+  '缺少 %s 时隐藏岗位角色分配',
+  async (missing) => {
+    api.grants.add('system:permission:assign-user-role');
+    api.grants.add('system:post:update');
+    api.grants.delete(missing);
+    const { root } = await mountPage(Posts);
+    expect(root.textContent).not.toContain('分配角色');
+  },
+);
+
+it('从岗位行打开对应岗位的角色分配', async () => {
+  api.grants.add('system:permission:assign-user-role');
+  api.grants.add('system:post:update');
+  const { root } = await mountPage(Posts);
+  const button = [
+    ...root.querySelectorAll<HTMLButtonElement>('[data-post="10"] button'),
+  ].find((item) => item.textContent?.includes('分配角色'));
+  expect(button).toBeDefined();
+  button!.click();
+  expect(api.openModal).toHaveBeenCalledWith({ id: 10, status: 1 });
 });
 
 it('opens the dated roster import from the post directory only for authorized HR',async()=>{

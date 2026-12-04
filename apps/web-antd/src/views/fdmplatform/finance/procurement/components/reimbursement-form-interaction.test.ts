@@ -22,9 +22,11 @@ vi.mock('#/api/fdmplatform/expense', () => ({
     visibleReimbursementGroups: ['GENERAL'],
     lastPayee: { payeeName: '申请人', payeeAccount: '招行 6222' },
   }),
-  getExpenseSource: vi
-    .fn()
-    .mockResolvedValue({ contractId: 'c', label: 'HT-1', products: [] }),
+  getExpenseSource: vi.fn().mockResolvedValue({
+    contractId: 'c',
+    label: 'HT-1',
+    products: [{ label: '样品', value: 'sku' }],
+  }),
 }));
 vi.mock('#/api/fdmplatform/procurement-finance', () => ({
   downloadProcurementFinanceFile: vi.fn(),
@@ -39,7 +41,20 @@ vi.mock('../../../products/model', () => ({
 }));
 vi.mock('../../../purchase/manage/model', () => ({ downloadBlob: vi.fn() }));
 vi.mock('./ExpenseSourcePicker.vue', () => ({
-  default: defineComponent({ setup: () => () => null }),
+  default: defineComponent({
+    props: { open: Boolean },
+    emits: ['select'],
+    setup:
+      (props, { emit }) =>
+      () =>
+        props.open
+          ? h(
+              'button',
+              { onClick: () => emit('select', { contractId: 'c' }) },
+              '选择样品合同',
+            )
+          : null,
+  }),
 }));
 vi.mock('../../../components/FilePreviewButton.vue', () => ({
   default: defineComponent({
@@ -276,8 +291,38 @@ describe('专用报销编辑器实际交互', () => {
       payeeName: '申请人',
     });
     expect(editor.value!.isDirty()).toBe(false);
+    const payment = host.querySelector('[data-expense-section="payment"]');
+    expect(payment?.textContent).toContain('待财务确认');
+    expect(
+      payment?.querySelector<HTMLInputElement>(
+        '[data-field="payeeAccount"] input',
+      )?.value,
+    ).toBe('招行 6222');
     expect(host.querySelector('[data-field="payerEntityId"]')).toBeNull();
     expect(host.querySelector('[data-field="expenseEntityId"]')).toBeNull();
+  });
+  it('选择单据来源时带入未关联的费用行，保留已有产品归属', async () => {
+    const { host, editor } = await mountEditor({
+      expenses: [
+        { contractId: 'existing', contractItemId: 'original-sku' },
+        {},
+      ],
+    });
+    const basic = host.querySelector<HTMLElement>(
+      '[data-expense-section="basic"]',
+    )!;
+    button(basic, '选择合同').click();
+    await nextTick();
+    button(host, '选择样品合同').click();
+    await vi.waitFor(() =>
+      expect(editor.value!.payload()).toMatchObject({
+        contractId: 'c',
+        expenses: [
+          { contractId: 'existing', contractItemId: 'original-sku' },
+          { contractId: 'c', contractItemId: 'sku' },
+        ],
+      }),
+    );
   });
   it('复制费用立即清空凭证且保留金额，移除后总额恢复', async () => {
     const { host, editor } = await mountEditor({
@@ -297,7 +342,7 @@ describe('专用报销编辑器实际交互', () => {
     expect(host.textContent).toContain('0.10');
     expect(editor.value!.isDirty()).toBe(true);
   });
-  it('从收款页提交时跳回缺少凭证的费用行并展开上传区', async () => {
+  it('从收款区域提交时定位缺少凭证的费用行并展开上传区', async () => {
     const { host, submitted } = await mountEditor({
       name: '差旅报销',
       currency: 'CNY',
@@ -313,16 +358,13 @@ describe('专用报销编辑器实际交互', () => {
     });
     button(host, '收款与说明').click();
     await nextTick();
-    expect(
-      host.querySelector<HTMLElement>('.expense-list')?.style.display,
-    ).toBe('none');
+    expect(document.activeElement).toBe(
+      host.querySelector('[data-expense-section="payment"]'),
+    );
     button(host, '提交审批').click();
     await nextTick();
     await nextTick();
     expect(submitted).not.toHaveBeenCalled();
-    expect(
-      host.querySelector<HTMLElement>('.expense-list')?.style.display,
-    ).toBe('');
     const target = host.querySelector('[aria-label="第 2 项费用"]')!;
     expect(
       target.querySelector('.line-voucher')?.getAttribute('aria-expanded'),

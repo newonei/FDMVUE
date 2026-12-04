@@ -4,6 +4,7 @@ import {
   copyReimbursementLine,
   reimbursementDraft,
   reimbursementFiles,
+  reimbursementLine,
   reimbursementPayload,
   reimbursementTotal,
   validateReimbursement,
@@ -44,6 +45,19 @@ describe('报销编辑器金额、来源和行凭证', () => {
     expect(body).not.toHaveProperty('createdAt');
     expect(body).not.toHaveProperty('status');
     expect(body).not.toHaveProperty('costStatus');
+  });
+  it('草稿请求省略空费用类别，提交时仍须选择类别', () => {
+    const draft = readyDraft();
+    draft.expenses.unshift(
+      reimbursementLine('blank', { amount: '1.00', expenseDate: '2026-09-18' }),
+    );
+
+    const body = JSON.parse(JSON.stringify(reimbursementPayload(draft)));
+    expect(body.expenses[0]).not.toHaveProperty('category');
+    expect(body.expenses[1].category).toBe('TRANSPORT');
+    expect(validateReimbursement(draft, true, '2026-09-18')?.field).toBe(
+      'line-blank-category',
+    );
   });
   it('按币种精确汇总，精度非法不显示伪零或擅自四舍五入', () => {
     const draft = readyDraft();

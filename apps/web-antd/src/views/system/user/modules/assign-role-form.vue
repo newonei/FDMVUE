@@ -17,6 +17,7 @@ import { useAssignRoleFormSchema } from '../data';
 
 const emit = defineEmits(['success']);
 const inheritedRoles = ref<FdmAuthzApi.InheritedRole[]>([]);
+const inheritedPostRoles = ref<FdmAuthzApi.InheritedPostRole[]>([]);
 const [Form, formApi] = useVbenForm({
   commonConfig: {
     componentProps: {
@@ -55,6 +56,7 @@ const [Modal, modalApi] = useVbenModal({
   async onOpenChange(isOpen: boolean) {
     if (!isOpen) {
       inheritedRoles.value = [];
+      inheritedPostRoles.value = [];
       return;
     }
     // 加载数据
@@ -66,6 +68,7 @@ const [Modal, modalApi] = useVbenModal({
     try {
       const detail = await getUserRoleDetail(data.id);
       inheritedRoles.value = detail.inheritedRoles ?? [];
+      inheritedPostRoles.value = detail.inheritedPostRoles ?? [];
       // 设置到 values
       await formApi.setValues({
         ...data,
@@ -99,6 +102,19 @@ const [Modal, modalApi] = useVbenModal({
         </Tag>
       </div>
       <div v-else class="text-sm text-gray-500">暂无部门继承角色</div>
+    </div>
+    <div class="mx-4 mt-4">
+      <div class="mb-2 font-medium">岗位继承角色（只读）</div>
+      <div v-if="inheritedPostRoles.length > 0" class="flex flex-wrap gap-2">
+        <Tag
+          v-for="role in inheritedPostRoles"
+          :key="`${role.postId}-${role.roleId}`"
+          color="blue"
+        >
+          {{ role.roleName }} · 来自{{ role.postName }}
+        </Tag>
+      </div>
+      <div v-else class="text-sm text-gray-500">暂无岗位继承角色</div>
     </div>
   </Modal>
 </template>
