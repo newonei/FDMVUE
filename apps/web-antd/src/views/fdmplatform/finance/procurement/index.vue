@@ -42,6 +42,7 @@ import BusinessDocumentDetail from '../../documents/BusinessDocumentDetail.vue';
 import { withoutDetailQuery } from '../../documents/navigation';
 import { useOwnedRoute } from '../../documents/useOwnedRoute';
 import { useRouteOwner } from '../../documents/useRouteOwner';
+import DocumentPrintButton from '../../printing/DocumentPrintButton.vue';
 import OrderPicker from '../../purchase/manage/components/OrderPicker.vue';
 import FinanceDocument from './components/FinanceDocument.vue';
 import InvoiceSourcesDialog from './components/InvoiceSourcesDialog.vue';
@@ -240,7 +241,7 @@ const columns = computed(() =>
         { title: '状态', key: 'state', width: 110 },
         { title: 'AI 审核', key: 'aiReview', width: 170 },
         { title: '登记人', key: 'creator', width: 100, ellipsis: true },
-        { title: '操作', key: 'action', width: 100, fixed: 'right' as const },
+        { title: '操作', key: 'action', width: 130, fixed: 'right' as const },
       ]
     : [
         { title: '单据号 / 名称', key: 'name', width: 330 },
@@ -622,24 +623,35 @@ watch(
             />
             <span v-else-if="column.key === 'creator'" class="fdm-cell-line">{{
               record.createdByName || '—'
-            }}</span><Button
-              v-else-if="column.key === 'action'"
-              :type="
-                record.allowedActions?.includes('APPROVE') ? 'primary' : 'link'
-              "
-              :size="
-                record.allowedActions?.includes('APPROVE') ? 'small' : 'middle'
-              "
-              @click="show(record as ProcurementFinanceRecord)"
-            >
-              {{
-                record.allowedActions?.includes('APPROVE')
-                  ? '审核'
-                  : isPayment
-                    ? '查看'
-                    : '查看 / 办理'
-              }}
-            </Button>
+            }}</span>
+            <Space v-else-if="column.key === 'action'" :size="0" wrap>
+              <Button
+                :type="
+                  record.allowedActions?.includes('APPROVE')
+                    ? 'primary'
+                    : 'link'
+                "
+                :size="
+                  record.allowedActions?.includes('APPROVE')
+                    ? 'small'
+                    : 'middle'
+                "
+                @click="show(record as ProcurementFinanceRecord)"
+              >
+                {{
+                  record.allowedActions?.includes('APPROVE')
+                    ? '审核'
+                    : isPayment
+                      ? '查看'
+                      : '查看 / 办理'
+                }}
+              </Button>
+              <DocumentPrintButton
+                v-if="isPayment"
+                :target="{ type: 'PAYMENT', id: record.id }"
+                link
+              />
+            </Space>
             <span v-else-if="column.key === 'money'" class="num">{{ moneyText(record as ProcurementFinanceRecord)
               }}<small v-if="!record.currency" class="muted">
                 币种未注明</small></span>

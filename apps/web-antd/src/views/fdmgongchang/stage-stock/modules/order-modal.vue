@@ -908,10 +908,11 @@ async function submit() {
         scheduleTaskId: scheduleTaskId.value,
         sourceStage: sourceStage.value,
       });
+      const issueLabel = processCode.value === 'LAMINATE' ? '领料' : `${sourceStageOption.value?.label}扣`;
       emit(
         'saved',
         finish.value
-          ? `${processOption.value?.label}已提交：${sourceStageOption.value?.label}扣 ${formatQty(inputTotal.value)} ${inputUnit.value}，${out?.label}入 ${formatQty(goodTotal.value)} ${out?.unit}`
+          ? `${processOption.value?.label}已提交：${issueLabel} ${formatQty(inputTotal.value)} ${inputUnit.value}，${out?.label}入 ${formatQty(goodTotal.value)} ${out?.unit}`
           : `${processOption.value?.label}已领料 ${formatQty(inputTotal.value)} ${inputUnit.value}，进入车间在制`,
         finish.value ? outputStage.value : sourceStage.value,
       );
@@ -1575,6 +1576,9 @@ const summaryText = computed(() => {
             </ul>
           </template>
         </Alert>
+        <p v-if="processCode === 'LAMINATE' && (mode === 'report' ? reportFinish && order : finish && isLastStep)" class="m-0 text-sm text-muted-foreground">
+          完工时，剩余片材自动退回原仓库、原批次。
+        </p>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <span class="text-sm tabular-nums" aria-live="polite">{{ summaryText }}</span>
           <div class="ml-auto flex flex-wrap justify-end gap-2">

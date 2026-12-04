@@ -11,8 +11,7 @@ import { invoiceStates, paymentStatus } from '../model';
 import PaymentFields from './PaymentFields.vue';
 
 /**
- * 采购付款记录详情：采购登记 → 财务审核 → 已付款。
- * 财务在这里确认付款或退回；采购在退回、草稿时修改后重新提交，审核中可以撤回。
+ * 付款记录详情。草稿与退回可编辑，提交后进入审批。
  */
 const props = defineProps<{
   busy?: boolean;
@@ -58,11 +57,11 @@ const steps = computed(() => {
     review = `${record.reviewedByName ?? '财务'}退回 · ${time(record.reviewedAt)}`;
   else if (reviewed.value && record.reviewedByName)
     review = `${record.reviewedByName} · ${time(record.reviewedAt)}`;
-  else if (step === 'REGISTER') review = '提交后由财务审核';
+  else if (step === 'REGISTER') review = '提交后进入钉钉审批';
   return [
-    { title: '采购登记', description: submitted },
+    { title: '登记付款', description: submitted },
     {
-      title: record.approvalStage === 'DINGTALK' ? '钉钉审批' : '财务审核',
+      title: record.approvalStage === 'FINANCE' ? '财务审核' : '付款审批',
       description: review,
     },
     {
@@ -134,15 +133,15 @@ const invoice = computed(() =>
       show-icon
       :message="
         can('APPROVE')
-          ? '核对金额和收款方，转账后点「确认已付款」，可以同时上传银行回单；不对就退回采购。'
-          : '已提交财务审核，财务确认付款后计入已付。审核前可以撤回修改。'
+          ? '核对金额、收款方和回单后提交付款审批。发现差异可退回采购。'
+          : '等待财务核对并发起付款审批。核对前可以撤回修改。'
       "
     />
     <Alert
       v-else-if="record.status === 'DRAFT'"
       type="warning"
       show-icon
-      message="草稿还没提交，财务看不到。核对后提交财务审核。"
+      message="核对付款资料后提交审批。"
     />
 
     <div class="actions">
@@ -152,7 +151,7 @@ const invoice = computed(() =>
         :disabled="busy"
         @click="emit('action', 'APPROVE')"
       >
-        确认已付款
+        提交付款审批
       </Button>
       <Button
         v-if="can('REJECT')"
@@ -168,21 +167,21 @@ const invoice = computed(() =>
         :disabled="busy"
         @click="emit('action', 'UPDATE')"
       >
-        修改并提交审核
+        修改并提交审批
       </Button>
       <Button
         v-if="can('SUBMIT')"
         :disabled="busy"
         @click="emit('action', 'SUBMIT')"
       >
-        {{ record.status === 'REJECTED' ? '不修改，重新提交' : '提交财务审核' }}
+        {{ record.status === 'REJECTED' ? '重新提交审批' : '提交付款审批' }}
       </Button>
       <Button
-        v-if="can('CONFIRM')"
+        v-if="!can('SUBMIT') && can('CONFIRM')"
         :disabled="busy"
         @click="emit('action', 'CONFIRM')"
       >
-        直接确认已付款
+        提交付款审批
       </Button>
       <Button
         v-if="can('WITHDRAW')"

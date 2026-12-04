@@ -34,6 +34,14 @@ describe('approval config', () => {
     ).toContain('请选择角色');
   });
 
+  it('采购付款有专属规则时仍须配置默认审批节点', () => {
+    const rule = { ...newRule(config), name: '专属付款', enabled: true };
+    expect(configError([{ ...config, nodes: [], rules: [rule] }])).toContain(
+      '默认审批节点',
+    );
+    expect(configError([{ ...config, rules: [rule] }])).toBe('');
+  });
+
   it('drops choices of another node type and blank amounts', () => {
     const [saved] = configPayload([
       {

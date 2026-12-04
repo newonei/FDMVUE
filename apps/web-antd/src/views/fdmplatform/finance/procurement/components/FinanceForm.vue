@@ -388,8 +388,8 @@ defineExpose({ payload });
           @change="
             () => {
               if (type === 'PAYMENT') {
-                selectBankAccount(undefined);
-                form.payerAccount = '';
+                form.existingJournalEntryId = undefined;
+                if (!form.payerBankAccountId) form.payerAccount = '';
               }
             }
           "
@@ -471,6 +471,7 @@ defineExpose({ payload });
             :disabled="saving"
             :value="form.existingJournalEntryId"
             direction="EXPENSE"
+            use-account-company
             @update:value="
               (id) => (form.existingJournalEntryId = id ?? undefined)
             "
@@ -811,20 +812,20 @@ defineExpose({ payload });
 </Card><slot name="attachments"></slot><Space>
       <Button
         :disabled="saving"
-        :type="type === 'REQUEST' ? 'default' : 'primary'"
+        :type="type === 'PAYMENT' || type === 'REQUEST' ? 'default' : 'primary'"
         :loading="saving"
         @click="save()"
       >
         保存草稿
       </Button>
       <Button
-        v-if="type === 'REQUEST'"
+        v-if="type === 'PAYMENT' || type === 'REQUEST'"
         :disabled="saving"
         type="primary"
         :loading="saving"
         @click="save(true)"
       >
-        提交生效
+        {{ type === 'PAYMENT' ? '提交付款审批' : '提交生效' }}
       </Button>
 </Space><OrderPicker
       :open="orderPickerOpen"

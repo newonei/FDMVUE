@@ -59,6 +59,7 @@ import RecordTable from '../components/RecordTable.vue';
 import RenameFileDialog from '../components/RenameFileDialog.vue';
 import { errorText, label, money, rows } from '../data';
 import { contractLabel, documentRowLabel } from '../document-label';
+import DocumentPrintButton from '../printing/DocumentPrintButton.vue';
 import { downloadBlob, purchaseRowLabels } from '../purchase/manage/model';
 import { standaloneAiCheckType } from './ai-check-types';
 import {
@@ -88,6 +89,13 @@ const emit = defineEmits<{ close: []; updated: [BusinessDocument] }>();
 const route = useOwnedRoute();
 const router = useRouter();
 const view = ref<BusinessDocument>();
+const printTarget = computed(() => {
+  if (!view.value) return undefined;
+  const { id, type } = view.value;
+  if (type === 'PURCHASE_PAYMENT') return { type: 'PAYMENT', id } as const;
+  if (type === 'PURCHASE_ORDER') return { type, id } as const;
+  return undefined;
+});
 const directory = ref<Directory>();
 provide('fdmPlatformDirectory', directory);
 const loading = ref(false);
@@ -583,6 +591,11 @@ async function submit(
             default-collapsed
           />
           <Space wrap>
+            <DocumentPrintButton
+              v-if="printTarget"
+              :target="printTarget"
+              :disabled="childOpen"
+            />
             <Button
               v-for="action in actions"
               :key="action"

@@ -58,6 +58,7 @@ export interface ApprovalCustomization {
 
 export interface DocumentApprovalPreview {
   baselineToken: string;
+  initiatorId?: number;
   maxAdditionalNodes: number;
   nodes: {
     actionType: ApprovalProgressNode['actionType'];

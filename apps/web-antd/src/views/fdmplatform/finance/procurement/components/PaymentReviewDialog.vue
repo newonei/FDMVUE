@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type { ProcurementSetting } from '#/api/fdmplatform/procurement';
 import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-finance';
 
@@ -16,6 +17,7 @@ import {
 import { newIdempotencyKey } from '#/api/fdmplatform';
 import { getProcurementSettings } from '#/api/fdmplatform/procurement';
 import {
+  getProcurementFinanceApprovalPreview,
   procurementFinanceAction,
   uploadProcurementFinanceFile,
 } from '#/api/fdmplatform/procurement-finance';
@@ -25,6 +27,7 @@ import {
 } from '#/components/upload/clipboard-files';
 import PostingMatchField from '#/views/fdmcaiwu/bank-account/modules/posting-match-field.vue';
 
+import DocumentApprovalCustomizationControl from '../../../components/DocumentApprovalCustomizationControl.vue';
 import FilePreviewButton from '../../../components/FilePreviewButton.vue';
 import { errorText, money } from '../../../data';
 import { documentLabel } from '../../../document-label';
@@ -33,8 +36,7 @@ import { payerAccountLabel, paymentMethods } from '../model';
 import PaymentCashAccountField from './PaymentCashAccountField.vue';
 
 /**
- * 财务确认付款：核对采购登记的金额和收款方，转账后填实际付款日期，可改付款公司、账户和分类，
- * 同时上传银行回单。金额、收款方不对要退回采购修改，这里不改。
+ * 将此前待财务审核的付款转入付款审批，保留实际付款资料和回单。
  */
 const props = defineProps<{
   open: boolean;
@@ -60,6 +62,8 @@ const form = ref<{
 }>({});
 const files = ref<File[]>([]);
 const saving = ref(false);
+const approvalOpen = ref(false);
+const approvalCustomization = ref<ApprovalCustomization>();
 const error = ref('');
 let key = newIdempotencyKey();
 /** 本次办理中已上传回单后的单据版本 */
@@ -74,11 +78,13 @@ const payerCompanyId = computed(
 );
 
 watch(
-  () => [props.open, props.record?.id],
+  [() => props.open, () => props.record?.id],
   async () => {
     if (!props.open || !props.record) return;
     key = newIdempotencyKey();
     version = undefined;
+    approvalOpen.value = false;
+    approvalCustomization.value = undefined;
     error.value = '';
     files.value = [];
     form.value = {
@@ -104,11 +110,12 @@ watch(
 function pickPayer(id: string) {
   if (form.value.payerEntityId === id) return;
   form.value.payerEntityId = id;
-  form.value.payerBankAccountId = undefined;
   form.value.existingJournalEntryId = undefined;
-  form.value.payerAccount = payerAccountLabel(
-    payers.value.find((row) => row.id === id),
-  );
+  if (!form.value.payerBankAccountId) {
+    form.value.payerAccount = payerAccountLabel(
+      payers.value.find((row) => row.id === id),
+    );
+  }
 }
 function selectBankAccount(id?: number) {
   form.value.payerBankAccountId = id;
@@ -125,9 +132,14 @@ function pasteFiles(event: ClipboardEvent) {
   if (selected.length > 0) files.value = [...files.value, ...selected];
 }
 
+function previewApproval() {
+  if (props.record)
+    return getProcurementFinanceApprovalPreview(props.record.id, 'APPROVE');
+}
+
 async function confirm() {
   const record = props.record;
-  if (!record) return;
+  if (!record || saving.value || approvalOpen.value) return;
   if (!form.value.paidAt) error.value = '请填写实际付款日期';
   else if (form.value.paidAt > today) error.value = '付款日期不能晚于今天';
   else if (!form.value.payerEntityId) error.value = '请选择付款公司';
@@ -155,6 +167,9 @@ async function confirm() {
       action: 'APPROVE',
       expectedVersion: version,
       idempotencyKey: `${key}:approve`,
+      ...(approvalCustomization.value
+        ? { approvalCustomization: approvalCustomization.value }
+        : {}),
       payload: {
         paidAt: form.value.paidAt,
         payerEntityId: form.value.payerEntityId,
@@ -177,10 +192,12 @@ async function confirm() {
 <template>
   <Modal
     :open="open"
-    :title="documentLabel(record, '确认付款')"
+    :title="documentLabel(record, '提交付款审批')"
     width="680px"
     :mask-closable="false"
-    @cancel="!saving && emit('close')"
+    :closable="!saving && !approvalOpen"
+    :keyboard="!saving && !approvalOpen"
+    @cancel="!saving && !approvalOpen && emit('close')"
   >
     <div v-if="record" class="review">
       <div class="check">
@@ -208,7 +225,7 @@ async function confirm() {
       <Alert
         type="info"
         show-icon
-        message="核对金额和收款方无误、已经转账后再确认。确认后计入采购单已付，并按付款日期冻结汇率；金额或收款方不对请「退回采购」。"
+        message="核对付款资料后提交审批。审批通过后计入已付，并按付款日期冻结汇率。"
       />
       <Alert v-if="error" type="error" show-icon :message="error" />
       <div class="sheet">
@@ -259,6 +276,7 @@ async function confirm() {
             :disabled="saving"
             :value="form.existingJournalEntryId"
             direction="EXPENSE"
+            use-account-company
             @update:value="
               (id) => (form.existingJournalEntryId = id ?? undefined)
             "
@@ -300,15 +318,23 @@ async function confirm() {
           <Input.TextArea
             v-model:value="form.reason"
             :rows="2"
-            placeholder="选填，例如：已于网银转账"
+            placeholder="填写审核说明（选填）"
           />
         </label>
       </div>
+      <DocumentApprovalCustomizationControl
+        v-if="open"
+        v-model="approvalCustomization"
+        :disabled="saving"
+        :existing="record.approvalCustomization"
+        :preview="previewApproval"
+        @visibility-change="approvalOpen = $event"
+      />
     </div>
     <template #footer>
       <Button :disabled="saving" @click="emit('close')">取消</Button>
       <Button type="primary" :loading="saving" @click="confirm">
-        确认已付款
+        提交付款审批
       </Button>
     </template>
   </Modal>

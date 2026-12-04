@@ -348,5 +348,8 @@ describe('采购付款记录的财务审核', () => {
     expect(paymentSavedMessage({ code: 'CGFK-1', status: 'CONFIRMED' })).toBe(
       '已确认付款',
     );
+    expect(paymentSavedMessage({ code: 'CGFK-1', status: 'DRAFT' })).toBe(
+      '付款草稿已保存',
+    );
   });
 });

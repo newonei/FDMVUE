@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   markSaved: vi.fn(),
   confirm: vi.fn(),
   success: vi.fn(),
+  previewApproval: vi.fn(),
 }));
 vi.mock('#/api/fdmplatform', () => ({
   newIdempotencyKey: () => `finance-action-${++mocks.counter}`,
@@ -31,11 +32,15 @@ vi.mock('#/api/fdmplatform/expense', () => ({
     ],
   }),
 }));
+vi.mock('#/api/fdmplatform/document-approval', () => ({
+  getDocumentApproval: () => Promise.resolve(null),
+}));
 vi.mock('#/api/fdmplatform/procurement-finance', () => ({
   getProcurementFinance: mocks.read,
   getProcurementFinanceFiles: mocks.files,
   downloadProcurementFinanceFile: mocks.download,
   uploadProcurementFinanceFile: vi.fn(),
+  previewNewProcurementFinanceApproval: mocks.previewApproval,
 }));
 vi.mock('#/api/fdmplatform/submissions', () => ({
   procurementFinanceActionWithAttachments: mocks.action,
@@ -62,7 +67,11 @@ vi.mock('./FinanceForm.vue', () => ({
     },
     emits: ['save', 'submit'],
     setup(props, { expose, emit }) {
-      expose({ payload: () => ({ name: '申请' }) });
+      const payload = () =>
+        props.type === 'PAYMENT'
+          ? { name: '申请付款', ...props.context }
+          : { name: '申请' };
+      expose({ payload });
       return () =>
         h(
           'div',
@@ -79,17 +88,46 @@ vi.mock('./FinanceForm.vue', () => ({
               },
               '保存测试草稿',
             ),
-            props.type === 'REQUEST'
+            ['PAYMENT', 'REQUEST'].includes(props.type)
               ? h(
                   'button',
                   {
                     'data-submit-request': true,
-                    onClick: () => emit('submit', { name: '申请' }),
+                    onClick: () => emit('submit', payload()),
                   },
-                  '表单提交生效',
+                  props.type === 'PAYMENT' ? '提交付款审批' : '表单提交生效',
                 )
               : null,
           ],
+        );
+    },
+  }),
+}));
+vi.mock('../../../components/DocumentApprovalCustomizationControl.vue', () => ({
+  default: defineComponent({
+    props: { preview: { type: Function, required: true } },
+    emits: ['update:modelValue'],
+    setup(props, { emit }) {
+      return () =>
+        h(
+          'button',
+          {
+            onClick: async () => {
+              if (await props.preview())
+                emit('update:modelValue', {
+                  baselineToken: 'payment-route',
+                  additionalNodes: [
+                    {
+                      afterIndex: 1,
+                      name: '资金复核',
+                      actionType: 'AND',
+                      userIds: [9],
+                    },
+                  ],
+                });
+            },
+          },
+          '编辑审批流程',
         );
     },
   }),
@@ -348,7 +386,14 @@ async function mount(props: Record<string, unknown> = {}) {
     app.unmount();
     host.remove();
   };
-  await vi.waitFor(() => expect(host.textContent).toContain('申请'));
+  const ready =
+    'recordId' in props && !props.recordId
+      ? () =>
+          Boolean(
+            host.querySelector('[data-form-type], [data-reimbursement-form]'),
+          )
+      : () => host.textContent?.includes('申请');
+  await vi.waitFor(() => expect(ready()).toBe(true));
   await nextTick();
   return host;
 }
@@ -967,7 +1012,7 @@ describe('采购财务直接生效与历史单据兼容', () => {
     });
   });
 
-  it('采购登记的付款显示财务审核进度，财务可确认付款或填写原因退回', async () => {
+  it('存量财务审核付款可发起审批或填写原因退回', async () => {
     const payment = {
       ...document(),
       id: 'payment',
@@ -998,10 +1043,79 @@ describe('采购财务直接生效与历史单据兼容', () => {
     expect(host.textContent).toContain('待财务审核');
     expect(host.textContent).toContain('财务审核');
     expect(host.textContent).not.toContain('确认实际付款');
-    click(host, '确认已付款');
+    click(host, '提交付款审批');
     await nextTick();
     expect(host.querySelector('[data-review-dialog]')).toBeTruthy();
     expect(mocks.action).not.toHaveBeenCalled();
+  });
+
+  it('来源请款或报销的付款可预览、增签并在建草稿后立即提交审批', async () => {
+    const context = {
+      amount: '25',
+      currency: 'CNY',
+      sourceDocumentId: 'source-expense',
+    };
+    const draft = {
+      ...document('DRAFT'),
+      id: 'payment',
+      type: 'PAYMENT',
+      version: 2,
+      allowedActions: ['UPDATE', 'SUBMIT'],
+      ...context,
+    };
+    mocks.previewApproval.mockResolvedValue({ baselineToken: 'payment-route' });
+    mocks.create.mockResolvedValueOnce(draft);
+    mocks.action.mockResolvedValueOnce({
+      ...draft,
+      status: 'SUBMITTED',
+      approvalStage: 'DINGTALK',
+      version: 3,
+      allowedActions: ['WITHDRAW'],
+    });
+    const host = await mount({ type: 'PAYMENT', recordId: undefined, context });
+
+    click(host, '编辑审批流程');
+    await vi.waitFor(() =>
+      expect(mocks.previewApproval).toHaveBeenCalledWith('PAYMENT', {
+        name: '申请付款',
+        ...context,
+      }),
+    );
+    click(host, '提交付款审批');
+    await vi.waitFor(() =>
+      expect(mocks.action).toHaveBeenCalledWith(
+        'payment',
+        expect.objectContaining({
+          action: 'SUBMIT',
+          expectedVersion: 2,
+          payload: {},
+        }),
+        [],
+      ),
+    );
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'PAYMENT',
+        payload: { name: '申请付款', ...context },
+        approvalCustomization: {
+          baselineToken: 'payment-route',
+          additionalNodes: [
+            {
+              afterIndex: 1,
+              name: '资金复核',
+              actionType: 'AND',
+              userIds: [9],
+            },
+          ],
+        },
+      }),
+      [],
+    );
+    await vi.waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith(
+        expect.stringContaining('已提交钉钉审批'),
+      ),
+    );
   });
   it('财务退回必须写原因，退回后显示可修改重新提交', async () => {
     const payment = {
@@ -1043,6 +1157,6 @@ describe('采购财务直接生效与历史单据兼容', () => {
       payload: { reason: '已核验' },
     });
     expect(host.textContent).toContain('财务退回：已核验');
-    expect(host.textContent).toContain('修改并提交审核');
+    expect(host.textContent).toContain('修改并提交审批');
   });
 });

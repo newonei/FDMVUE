@@ -65,6 +65,7 @@ import { contractReferenceText } from '../../../documents/migration-display';
 import MigrationSource from '../../../documents/MigrationSource.vue';
 import { contractTarget, documentTarget } from '../../../documents/navigation';
 import RelatedLink from '../../../documents/RelatedLink.vue';
+import DocumentPrintButton from '../../../printing/DocumentPrintButton.vue';
 import { currencyOptions } from '../../../products/model';
 import { downloadBlob, sumAmounts } from '../../../purchase/manage/model';
 import {
@@ -189,11 +190,12 @@ const showApprovalEditor = computed(() => {
   const current = record.value;
   return (
     type.value === 'PAYMENT' &&
-    !!current &&
-    ['PURCHASE_INVOICE', 'PURCHASE_ORDER'].includes(current.sourceType ?? '') &&
-    current.allowedActions.some(
-      (action) => action === 'SUBMIT' || action === 'CONFIRM',
-    )
+    !loading.value &&
+    (!current ||
+      (!current.migration &&
+        current.allowedActions.some(
+          (action) => action === 'SUBMIT' || action === 'CONFIRM',
+        )))
   );
 });
 function previewApproval() {
@@ -212,7 +214,13 @@ const showDocumentInfo = computed(
 const actions = computed(
   () =>
     record.value?.allowedActions.filter(
-      (action) => !['APPROVE', 'REJECT', 'UPDATE'].includes(action),
+      (action) =>
+        !['APPROVE', 'REJECT', 'UPDATE'].includes(action) &&
+        !(
+          type.value === 'PAYMENT' &&
+          editable.value &&
+          ['CONFIRM', 'SUBMIT'].includes(action)
+        ),
     ) ?? [],
 );
 const reimbursementDraftActions = computed(() =>
@@ -473,7 +481,7 @@ async function paymentAction(action: string) {
     return;
   }
   if (action === 'UPDATE') {
-    if (value.invoiceId) {
+    if (value.invoiceId || value.sourceType === 'OTHER') {
       paymentEdit.value = {};
       return;
     }
@@ -672,7 +680,7 @@ async function execute(
     emit('updated', value);
     await loadFiles();
     let successMessage = '操作已完成';
-    if (paymentView.value && ['CONFIRM', 'SUBMIT'].includes(action))
+    if (value.type === 'PAYMENT' && ['CONFIRM', 'SUBMIT'].includes(action))
       successMessage = paymentSavedMessage(value);
     else if (paymentView.value && action === 'REJECT')
       successMessage = '已退回采购';
@@ -887,8 +895,14 @@ const drawerTitle = computed(() => {
     :keyboard="!busy && !childOpen"
     @close="close"
   >
-    <template v-if="showReimbursementEditor && record" #extra>
+    <template v-if="record && (paymentView || showReimbursementEditor)" #extra>
+      <DocumentPrintButton
+        v-if="paymentView"
+        :target="{ type: 'PAYMENT', id: record.id }"
+        :disabled="loading || busy || childOpen"
+      />
       <Button
+        v-else
         size="small"
         :disabled="busy || childOpen"
         @click="reimbursementInfoOpen = !reimbursementInfoOpen"
@@ -1045,7 +1059,7 @@ const drawerTitle = computed(() => {
             {{
               action === 'CONFIRM'
                 ? type === 'PAYMENT'
-                  ? '确认实际付款'
+                  ? '提交付款审批'
                   : '确认已保存资料'
                 : (actionNames[action] ?? action)
             }}
@@ -1079,7 +1093,7 @@ const drawerTitle = computed(() => {
           :record="record"
           :context="context"
           :files="files"
-          :saving="busy"
+          :saving="busy || approvalOpen"
           @save="(payload) => save(payload)"
           @submit="submitDocument"
         />
@@ -1109,7 +1123,7 @@ const drawerTitle = computed(() => {
           :record="record"
           :context="context"
           :files="files"
-          :saving="busy"
+          :saving="busy || approvalOpen"
           :pending-files-count="draftFiles.length"
           @save="(payload) => save(payload)"
           @submit="submitDocument"
@@ -1394,14 +1408,15 @@ const drawerTitle = computed(() => {
         reloadAfterApproval();
         loadFiles();
       "
-      @done="(value) => paymentChanged(value, '已确认付款')"
+      @done="(value) => paymentChanged(value, paymentSavedMessage(value))"
     />
     <PaymentRecordDialog
       v-if="paymentEdit && record"
       :open="!!paymentEdit && open"
       :record="record"
-      :contract-id="record.contractId"
-      :order-id="record.orderId"
+      :other="record.sourceType === 'OTHER'"
+      :contract-id="record.contractId || ''"
+      :order-id="record.orderId || ''"
       :order-code="
         documentLabel(
           { subject: record.orderSubject, code: record.orderCode },

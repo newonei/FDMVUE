@@ -187,6 +187,12 @@ export function configError(configs: ApprovalConfig[]) {
       return `${config.name}流程只支持抄送`;
     }
     if (
+      config.docType === 'PAYMENT' &&
+      config.enabled &&
+      !config.nodes.some((node) => node.kind !== 'CC')
+    )
+      return '启用采购付款审批前请至少配置一个默认审批节点';
+    if (
       config.enabled &&
       !config.nodes.some((node) => node.kind !== 'CC') &&
       !(copyOnly && config.nodes.length > 0) &&

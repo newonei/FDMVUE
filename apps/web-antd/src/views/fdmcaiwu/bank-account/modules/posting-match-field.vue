@@ -15,6 +15,7 @@ const props = defineProps<{
   date?: null | string;
   direction: 'EXPENSE' | 'INCOME';
   disabled?: boolean;
+  useAccountCompany?: boolean;
 }>();
 const value = defineModel<null | number>('value');
 const matches = ref<CashPostingMatch[]>([]);
@@ -30,8 +31,21 @@ const options = computed(() => [
 ]);
 
 watch(
-  () => [props.accountId, props.companyId, props.direction, props.date, props.currency, props.amount] as const,
-  async ([accountId, companyId, direction, date, currency, amount], previous, onCleanup) => {
+  () =>
+    [
+      props.accountId,
+      props.companyId,
+      props.direction,
+      props.date,
+      props.currency,
+      props.amount,
+      props.useAccountCompany,
+    ] as const,
+  async (
+    [accountId, companyId, direction, date, currency, amount, useAccountCompany],
+    previous,
+    onCleanup,
+  ) => {
     let current = true;
     onCleanup(() => { current = false; });
     if (previous?.[0] && previous[3] && previous[4] && Number(previous[5]) > 0) value.value = undefined;
@@ -40,7 +54,15 @@ watch(
     if (!accountId || !date || !currency || amount == null || !(Number(amount) > 0)) return;
     loading.value = true;
     try {
-      const rows = await listCashPostingMatches({ accountId, amount, companyId, currency, date, direction });
+      const rows = await listCashPostingMatches({
+        accountId,
+        amount,
+        companyId,
+        currency,
+        date,
+        direction,
+        useAccountCompany: useAccountCompany || undefined,
+      });
       if (current) matches.value = rows;
     } catch {
       // 请求层已提示错误。实际确认时，后端仍会核对是否存在待关联的日记账。

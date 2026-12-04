@@ -3,6 +3,7 @@ import type { BatchOrder, BatchPaymentForm } from '../batch-model';
 
 import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
 import type { ProcurementSetting } from '#/api/fdmplatform/procurement';
+import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-finance';
 
 import { computed, ref, watch } from 'vue';
 
@@ -21,7 +22,9 @@ import { listCashPostingMatches } from '#/api/fdmcaiwu/bank-account';
 import { getProcurementSettings } from '#/api/fdmplatform/procurement';
 import {
   getProcurementFinanceSummary,
+  PaymentApprovalSetupError,
   previewNewProcurementFinanceApproval,
+  procurementFinanceAction,
   registerOrderPayment,
 } from '#/api/fdmplatform/procurement-finance';
 import PostingMatchField from '#/views/fdmcaiwu/bank-account/modules/posting-match-field.vue';
@@ -63,8 +66,9 @@ const error = ref('');
 const results = ref<string[]>([]);
 /** 已登记成功的采购单：再点提交只补失败的那几张 */
 const finished = ref(new Set<string>());
-/** 失败过的采购单换新幂等键重试（失败的草稿已自动取消） */
+/** 单笔付款失败后更换操作幂等键。已有草稿时继续使用原付款单。 */
 const attempts = new Map<string, number>();
+const retainedDrafts = new Map<string, ProcurementFinanceRecord>();
 let base = '';
 let batchNo = '';
 
@@ -93,6 +97,7 @@ watch(
     approvalCustomizations.value = {};
     finished.value = new Set();
     attempts.clear();
+    retainedDrafts.clear();
     form.value = {
       paidAt: today,
       paymentMethod: '公对公转账',
@@ -134,10 +139,12 @@ watch(
 function pickPayer(id: string) {
   if (form.value.payerEntityId === id) return;
   form.value.payerEntityId = id;
-  selectBankAccount(undefined);
-  form.value.payerAccount = payerAccountLabel(
-    payers.value.find((row) => row.id === id),
-  );
+  form.value.journalMatches = {};
+  if (!form.value.payerBankAccountId) {
+    form.value.payerAccount = payerAccountLabel(
+      payers.value.find((row) => row.id === id),
+    );
+  }
 }
 
 function selectBankAccount(id?: number) {
@@ -207,6 +214,7 @@ async function submit() {
         currency: payments[0]!.order.currency,
         date: form.value.paidAt!,
         direction: 'EXPENSE',
+        useAccountCompany: true,
       });
       if (matches.length > 0) {
         error.value =
@@ -225,14 +233,40 @@ async function submit() {
       // 幂等键按采购单区分：中途失败后再点提交，已登记的不会重复
       const key = `${base}:${order.key}:${attempts.get(order.key) ?? 0}`;
       const customization = approvalCustomizations.value[order.key];
-      const record = customization
-        ? await registerOrderPayment(input, key, 'SUBMIT', [], customization)
-        : await registerOrderPayment(input, key);
+      const retained = retainedDrafts.get(order.key);
+      let record: ProcurementFinanceRecord;
+      if (retained) {
+        const draft = await procurementFinanceAction(retained.id, {
+          action: 'UPDATE',
+          expectedVersion: retained.version,
+          idempotencyKey: `${key}:update`,
+          payload: {
+            ...input,
+            contractId: input.contractId || undefined,
+            sourceType: 'PURCHASE_ORDER',
+          },
+          ...(customization ? { approvalCustomization: customization } : {}),
+        });
+        retainedDrafts.set(order.key, draft);
+        record = await procurementFinanceAction(draft.id, {
+          action: 'SUBMIT',
+          expectedVersion: draft.version,
+          idempotencyKey: `${key}:submit`,
+          payload: {},
+        });
+        retainedDrafts.delete(order.key);
+      } else {
+        record = customization
+          ? await registerOrderPayment(input, key, 'SUBMIT', [], customization)
+          : await registerOrderPayment(input, key);
+      }
       created += 1;
       finished.value.add(order.key);
       results.value.push(`${order.label}：${paymentSavedMessage(record)}`);
     } catch (error_) {
       attempts.set(order.key, (attempts.get(order.key) ?? 0) + 1);
+      if (error_ instanceof PaymentApprovalSetupError)
+        retainedDrafts.set(order.key, error_.draft);
       results.value.push(`${order.label}：失败，${errorText(error_)}`);
     }
   }
@@ -352,6 +386,7 @@ async function submit() {
                 :disabled="saving"
                 :value="form.journalMatches?.[order.key]"
                 direction="EXPENSE"
+                use-account-company
                 @update:value="(id) => matchJournal(order.key, id)"
               />
               <DocumentApprovalCustomizationControl
@@ -392,7 +427,7 @@ async function submit() {
         :disabled="loading"
         @click="submit"
       >
-        提交财务审核
+        提交付款审批
       </Button>
     </template>
   </Modal>

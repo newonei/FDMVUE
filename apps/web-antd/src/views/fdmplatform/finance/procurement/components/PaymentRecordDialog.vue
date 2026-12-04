@@ -7,13 +7,10 @@ import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-fin
 
 import { computed, ref, watch } from 'vue';
 
-import { useAccess } from '@vben/access';
-
 import {
   Alert,
   AutoComplete,
   Button,
-  Checkbox,
   Input,
   InputNumber,
   Modal,
@@ -24,6 +21,7 @@ import BigNumber from 'bignumber.js';
 import { newIdempotencyKey } from '#/api/fdmplatform/idempotency';
 import { getProcurementSettings } from '#/api/fdmplatform/procurement';
 import {
+  PaymentApprovalSetupError,
   PaymentRegistrationCancelledError,
   previewNewProcurementFinanceApproval,
   procurementFinanceAction,
@@ -40,7 +38,6 @@ import { documentLabel } from '../../../document-label';
 import { localDate } from '../../../purchase/quotes/comparison';
 import {
   payerAccountLabel,
-  PAYMENT_AUDIT,
   paymentDefaults,
   paymentFormProblem,
   paymentMethods,
@@ -49,7 +46,7 @@ import PaymentCashAccountField from './PaymentCashAccountField.vue';
 
 /**
  * 登记付款记录（金智「付款记录」）：采购单每付一笔钱登记一张，分期付款就是登记多张。
- * 不经请款，提交后由财务审核，财务确认已付款才计入已付；有审核权限的财务可以勾选直接确认。
+ * 提交付款审批，审批通过后计入已付。
  * 银行回单可一起上传，也可以之后在付款记录里补。
  * 传了 record 是修改被退回（或草稿）的付款记录，保存后重新提交。
  * 传了 invoice 是付款发票「增加付款」：付款挂整张发票，不再选采购单（来源经发票查），
@@ -97,10 +94,6 @@ const emit = defineEmits<{
 }>();
 
 const today = localDate();
-const { hasAccessByCodes } = useAccess();
-/** 财务可以不走审核，登记即确认已付款 */
-const canConfirm = computed(() => hasAccessByCodes([PAYMENT_AUDIT]));
-const confirmDirectly = ref(false);
 const payers = ref<ProcurementSetting[]>([]);
 const form = ref<PaymentForm>({});
 const payerCompanyId = computed(
@@ -178,9 +171,8 @@ watch(
     approvalOpen.value = false;
     error.value = '';
     files.value = [];
-    otherCurrency.value = 'CNY';
-    confirmDirectly.value = false;
     const record = props.record;
+    otherCurrency.value = record?.currency || 'CNY';
     editingRecord = record;
     form.value = record
       ? {
@@ -219,11 +211,12 @@ watch(
 function pickPayer(id: string) {
   if (form.value.payerEntityId === id) return;
   form.value.payerEntityId = id;
-  form.value.payerBankAccountId = undefined;
   form.value.existingJournalEntryId = undefined;
-  form.value.payerAccount = payerAccountLabel(
-    payers.value.find((row) => row.id === id),
-  );
+  if (!form.value.payerBankAccountId) {
+    form.value.payerAccount = payerAccountLabel(
+      payers.value.find((row) => row.id === id),
+    );
+  }
 }
 
 function selectBankAccount(id?: number) {
@@ -254,6 +247,7 @@ function editedPaymentPayload(
     ...fields,
     name: record.name,
     sourceType: record.sourceType,
+    currency: props.other ? otherCurrency.value : undefined,
     contractId: record.invoiceId ? undefined : record.contractId || undefined,
     orderId: record.invoiceId ? undefined : record.orderId,
     invoiceId: record.invoiceId,
@@ -268,6 +262,8 @@ function previewApproval() {
   const fields = paymentFields();
   let payload;
   if (editingRecord) payload = editedPaymentPayload(editingRecord, fields);
+  else if (props.other)
+    payload = { ...fields, currency: otherCurrency.value, sourceType: 'OTHER' };
   else if (props.invoice)
     payload = {
       ...fields,
@@ -288,7 +284,6 @@ function previewApproval() {
 async function resubmit(
   record: ProcurementFinanceRecord,
   fields: Record<string, unknown>,
-  mode: 'CONFIRM' | 'SUBMIT',
   current: NonNullable<typeof attempt>,
 ) {
   if (!current.updated) {
@@ -310,9 +305,9 @@ async function resubmit(
     current.files = files.value;
   }
   return procurementFinanceAction(record.id, {
-    action: mode,
+    action: 'SUBMIT',
     expectedVersion: current.updated.version,
-    idempotencyKey: `${current.key}:${mode.toLowerCase()}`,
+    idempotencyKey: `${current.key}:submit`,
     payload: {},
   });
 }
@@ -324,11 +319,8 @@ async function save() {
   saving.value = true;
   try {
     const fields = paymentFields();
-    const mode =
-      canConfirm.value && confirmDirectly.value ? 'CONFIRM' : 'SUBMIT';
     const fingerprint = JSON.stringify([
       fields,
-      mode,
       otherCurrency.value,
       form.value.noInvoice,
       approvalCustomization.value,
@@ -338,10 +330,8 @@ async function save() {
     }
     const { key } = attempt;
     let record: ProcurementFinanceRecord;
-    if (editingRecord)
-      record = await resubmit(editingRecord, fields, mode, attempt);
+    if (editingRecord) record = await resubmit(editingRecord, fields, attempt);
     else if (props.other)
-      // 其他付款不走财务审核，登记即确认
       record = await registerOtherPayment(
         {
           ...fields,
@@ -351,6 +341,7 @@ async function save() {
         },
         key,
         attempt.files,
+        ...(approvalCustomization.value ? [approvalCustomization.value] : []),
       );
     else if (props.invoice)
       record = await registerInvoicePayment(
@@ -360,7 +351,7 @@ async function save() {
           name: `${props.invoice.invoiceNo ?? '发票'} 付款`,
         },
         key,
-        mode,
+        'SUBMIT',
         attempt.files,
         ...(approvalCustomization.value ? [approvalCustomization.value] : []),
       );
@@ -374,13 +365,18 @@ async function save() {
           noInvoice: form.value.noInvoice || undefined,
         },
         key,
-        mode,
+        'SUBMIT',
         attempt.files,
         ...(approvalCustomization.value ? [approvalCustomization.value] : []),
       );
     emit('saved', record);
   } catch (error_) {
-    if (error_ instanceof PaymentRegistrationCancelledError) {
+    if (error_ instanceof PaymentApprovalSetupError) {
+      editingRecord = error_.draft;
+      attempt = undefined;
+      files.value = [];
+      error.value = errorText(error_);
+    } else if (error_ instanceof PaymentRegistrationCancelledError) {
       attempt = undefined;
       error.value = errorText(error_.cause ?? error_);
     } else {
@@ -417,14 +413,14 @@ async function save() {
         show-icon
         :message="
           other
-            ? '不挂采购单的付款，如集团内公司往来款、押金。只登记付款事实，不计入任何采购单的已付。'
+            ? '适用于集团内往来款、押金等不挂采购单的付款。审批通过后确认。'
             : invoice
-              ? `付款针对整张发票，可以只付一部分，之后再增加付款。来源采购单跟随发票，不用重新选。提交后由财务审核付款。${
+              ? `付款针对整张发票，可以只付一部分，之后再增加付款。审批通过后计入发票已付。${
                   limit
                     ? `本次最多可付 ${currency ?? ''} ${limit.toFormat(2)}。`
                     : ''
                 }`
-              : `每付一笔钱登记一张付款记录，分期付款就登记多张。提交后由财务审核付款，财务确认已付款后才计入已付。${
+              : `每笔付款单独登记并提交审批，审批通过后计入采购单已付。${
                   limit
                     ? `本单还可登记 ${currency ?? ''} ${limit.toFormat(2)}。`
                     : ''
@@ -459,7 +455,7 @@ async function save() {
           />
         </label>
         <label>
-          <span><em>*</em>付款日期（财务确认时填实际日期）</span>
+          <span><em>*</em>实际付款日期</span>
           <Input v-model:value="form.paidAt" type="date" :max="today" />
         </label>
         <label>
@@ -506,6 +502,7 @@ async function save() {
             :disabled="saving"
             :value="form.existingJournalEntryId"
             direction="EXPENSE"
+            use-account-company
             @update:value="
               (id) => (form.existingJournalEntryId = id ?? undefined)
             "
@@ -545,7 +542,7 @@ async function save() {
         title="银行回单 / 付款附件（选填）"
       />
       <DocumentApprovalCustomizationControl
-        v-if="open && !other"
+        v-if="open"
         v-model="approvalCustomization"
         :disabled="saving"
         :existing="record?.approvalCustomization"
@@ -554,17 +551,9 @@ async function save() {
       />
     </div>
     <template #footer>
-      <Checkbox
-        v-if="canConfirm"
-        v-model:checked="confirmDirectly"
-        class="direct"
-        :disabled="saving"
-      >
-        我是财务，已转账，直接确认已付款
-      </Checkbox>
       <Button :disabled="saving" @click="emit('close')">取消</Button>
       <Button type="primary" :loading="saving" @click="save">
-        {{ confirmDirectly && canConfirm ? '确认已付款' : '提交财务审核' }}
+        提交付款审批
       </Button>
     </template>
   </Modal>
@@ -575,11 +564,6 @@ async function save() {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.direct {
-  float: left;
-  margin-top: 5px;
 }
 
 .sheet {

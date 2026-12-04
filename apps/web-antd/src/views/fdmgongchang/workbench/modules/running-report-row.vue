@@ -111,6 +111,9 @@ function submit() {
       </div>
       <p v-if="quantityError" class="m-0 text-base text-destructive" role="alert">{{ quantityError }}</p>
       <p v-if="planWarning" class="m-0 text-sm text-warning" role="status">{{ planWarning }}</p>
+      <p v-if="draft.process.code === 'LAMINATE' && (draft.outputs.length || finishingWithoutOutput)" class="m-0 text-sm text-muted-foreground">
+        完工时，剩余片材自动退回原仓库、原批次。
+      </p>
       <button
         v-if="draft.outputs.length || finishingWithoutOutput"
         class="min-h-12 w-full rounded-md bg-primary px-4 text-base font-bold text-primary-foreground"

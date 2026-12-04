@@ -113,6 +113,29 @@ describe('planned workbench report quantities', () => {
     expect(job.outputs[0]!.goodQuantity).toBeUndefined();
   });
 
+  it.each(['LAMINATE', 'PACK'])('shows the appropriate return option only when finishing %s', async (process) => {
+    const job = jobFor(process);
+    job.order = {
+      id: 1,
+      inputs: [{ id: 51, itemCode: 'TEST', stage: 'CUT', batchNo: 'B1', quantity: 100 }],
+    } as typeof job.order;
+    const host = document.createElement('div');
+    document.body.append(host);
+    const app = createApp(defineComponent({ setup() { provideJob(job); return () => h(ReportStep); } }));
+    app.mount(host);
+    unmount = () => app.unmount();
+
+    const automaticReturn = '自动退回原仓库、原批次';
+    const finish = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(host.textContent).not.toContain(automaticReturn);
+    expect(host.querySelector('#return-51')).toBeNull();
+
+    finish.click();
+    await nextTick();
+    expect(host.textContent?.includes(automaticReturn)).toBe(process === 'LAMINATE');
+    expect(Boolean(host.querySelector('#return-51'))).toBe(process === 'PACK');
+  });
+
   it('shows total and defects separately, rejects excess defects and keeps edits when revisiting', async () => {
     const job = jobFor('PACK');
     prefillReportQuantity(job);

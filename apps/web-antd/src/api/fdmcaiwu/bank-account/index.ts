@@ -18,6 +18,7 @@ export interface CashPostingMatchQuery {
   currency: string;
   date: string;
   direction: 'EXPENSE' | 'INCOME';
+  useAccountCompany?: boolean;
 }
 
 export interface CashPostingMatch {
@@ -32,9 +33,12 @@ export interface CashPostingMatch {
 
 const baseUrl = '/fdmcaiwu/bank-account';
 
-export function listCashAccountOptions(companyId?: null | number) {
+export function listCashAccountOptions(
+  companyId?: null | number,
+  includeOtherCompanies?: boolean,
+) {
   return requestClient.get<CashAccountOption[]>(`${baseUrl}/options`, {
-    params: { companyId: companyId ?? undefined },
+    params: { companyId: companyId ?? undefined, includeOtherCompanies },
   });
 }
 

@@ -122,6 +122,7 @@ import {
   hasPayableBalance,
   paymentSavedMessage,
 } from '../../finance/procurement/model';
+import DocumentPrintButton from '../../printing/DocumentPrintButton.vue';
 import ProcurementPageHeader from '../components/ProcurementPageHeader.vue';
 import ProcurementStatusBadge from '../components/ProcurementStatusBadge.vue';
 import { localDate } from '../quotes/comparison';
@@ -2268,6 +2269,14 @@ watch(financeType, (value, previous) => {
       </template>
       <template #extra>
         <Space v-if="view && active">
+          <DocumentPrintButton
+            :target="{
+              type: 'PURCHASE_ORDER',
+              id: view.id,
+              contractId: view.contractId || undefined,
+            }"
+            :disabled="childOpen || saving"
+          />
           <Button
             v-if="
               tab === 'details' &&

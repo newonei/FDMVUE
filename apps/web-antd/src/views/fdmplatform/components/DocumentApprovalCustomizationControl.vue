@@ -79,7 +79,7 @@ function save(value: ApprovalCustomization | undefined) {
     v-if="open"
     :open="open"
     :customization="customization"
-    :initiator-id="initiatorId"
+    :initiator-id="previewResult?.initiatorId ?? initiatorId"
     :loading="loading"
     :preview="previewResult"
     :preview-error="previewError"

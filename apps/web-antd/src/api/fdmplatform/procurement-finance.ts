@@ -181,7 +181,7 @@ export function previewNewProcurementFinanceApproval(
 }
 export function getProcurementFinanceApprovalPreview(
   id: string,
-  action: 'CONFIRM' | 'SUBMIT',
+  action: 'APPROVE' | 'CONFIRM' | 'SUBMIT',
 ) {
   return requestClient.get<DocumentApprovalPreview | null>(
     `${base}/${encodeURIComponent(id)}/approval-preview`,
@@ -222,15 +222,45 @@ export function procurementFinanceAction(
     : requestClient.post<ProcurementFinanceRecord>(`${base}${path}`, data);
 }
 /**
- * 付款登记后怎么办：SUBMIT 提交财务审核（采购登记，财务确认付款后才计入已付）；
- * CONFIRM 直接确认已付款（只有财务有权限）。
+ * SUBMIT 和旧客户端使用的 CONFIRM 都发起付款审批。
  */
 export type PaymentRegisterMode = 'CONFIRM' | 'SUBMIT';
 
 export class PaymentRegistrationCancelledError extends Error {}
 
+/** 已保存付款草稿，等待管理员补齐付款审批配置。 */
+export class PaymentApprovalSetupError extends Error {
+  constructor(
+    public readonly draft: ProcurementFinanceRecord,
+    cause: unknown,
+  ) {
+    super('付款草稿已保存，请先在单据审批配置中设置采购付款审批流程。', {
+      cause,
+    });
+  }
+}
+
+function paymentApprovalMissing(error: unknown) {
+  const response = error as {
+    data?: { msg?: string };
+    message?: string;
+    msg?: string;
+    response?: { data?: { msg?: string } };
+  };
+  const message =
+    response?.response?.data?.msg ??
+    response?.data?.msg ??
+    response?.msg ??
+    response?.message ??
+    error;
+  return (
+    message ===
+    '付款必须走审批，请在单据审批配置中启用采购付款并配置适用的审批节点'
+  );
+}
+
 /**
- * 登记付款记录：建单后提交财务审核（或财务直接确认）。幂等键按调用方给的前缀区分，
+ * 登记付款记录：建单后发起审批。幂等键按调用方给的前缀区分，
  * 中途失败重试时已建好的单不会重复。
  */
 export async function registerOrderPayment(
@@ -281,6 +311,8 @@ async function registerPayment(
       payload: {},
     });
   } catch (error) {
+    if (paymentApprovalMissing(error))
+      throw new PaymentApprovalSetupError(draft, error);
     // 仅在确认草稿已取消时换键。若提交其实已完成，重试会返回原付款。
     const cancelled = await procurementFinanceAction(draft.id, {
       action: 'CANCEL',
@@ -300,7 +332,7 @@ export interface InvoicePaymentInput extends Omit<
 > {
   invoiceId: string;
 }
-/** 发票付款登记：同样建单后提交财务审核，财务确认后计入发票已付。 */
+/** 发票付款登记：建单后发起审批，审批通过后计入发票已付。 */
 export async function registerInvoicePayment(
   input: InvoicePaymentInput,
   key: string,
@@ -316,7 +348,7 @@ export async function registerInvoicePayment(
     approvalCustomization,
   );
 }
-/** 其他付款：不挂采购单（集团内往来款、押金等），币种自选，只记付款事实，不计入任何采购单已付。 */
+/** 其他付款：不挂采购单（集团内往来款、押金等），币种自选。 */
 export interface OtherPaymentInput extends Omit<
   OrderPaymentInput,
   'batchNo' | 'contractId' | 'orderId'
@@ -327,13 +359,14 @@ export async function registerOtherPayment(
   input: OtherPaymentInput,
   key: string,
   files: File[] = [],
+  approvalCustomization?: ApprovalCustomization,
 ) {
-  // 其他付款不在财务审核范围内，登记即确认
   return registerPayment(
     { ...input, sourceType: 'OTHER' },
     key,
-    'CONFIRM',
+    'SUBMIT',
     files,
+    approvalCustomization,
   );
 }
 export function getProcurementFinanceSummary(

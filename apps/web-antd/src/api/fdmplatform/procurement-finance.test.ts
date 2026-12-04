@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  PaymentApprovalSetupError,
   previewNewProcurementFinanceApproval,
   procurementFinanceAction,
   registerInvoicePayment,
@@ -52,7 +53,7 @@ describe('付款登记附件', () => {
       register: (files: File[]) =>
         registerOtherPayment({ ...fields, currency: 'CNY' }, 'payment', files),
       sourceType: 'OTHER',
-      action: 'CONFIRM',
+      action: 'SUBMIT',
     },
   ])(
     '先为 $sourceType 保存附件，再执行 $action',
@@ -171,6 +172,29 @@ describe('付款登记附件', () => {
       { silent: true },
     );
     expect(payload.expenses[0]?.evidenceFileIndexes).toEqual([0, 1]);
+  });
+
+  it('其他付款缺少生效审批配置时保留草稿和已上传回单', async () => {
+    const draft = { id: 'payment-2', version: 2, status: 'DRAFT' };
+    post.mockResolvedValueOnce(draft).mockRejectedValueOnce({
+      code: 400,
+      msg: '付款必须走审批，请在单据审批配置中启用采购付款并配置适用的审批节点',
+    });
+
+    const result = registerOtherPayment(
+      { ...fields, currency: 'CNY' },
+      'payment',
+      [file()],
+    );
+    await expect(result).rejects.toBeInstanceOf(PaymentApprovalSetupError);
+    await expect(result).rejects.toMatchObject({ draft });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith(`${base}/payment-2/actions`, {
+      action: 'SUBMIT',
+      expectedVersion: 2,
+      idempotencyKey: 'payment:submit',
+      payload: {},
+    });
   });
 
   it('修改付款时将表单与新附件一并提交', async () => {

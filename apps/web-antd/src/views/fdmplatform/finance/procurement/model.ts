@@ -342,7 +342,7 @@ export function financeStatus(value: unknown) {
 }
 /** 钉钉审批中的单据只能在钉钉里同意或拒绝。 */
 export const DINGTALK_STAGE = 'DINGTALK';
-/** 采购付款审核（财务确认付款、退回、直接确认）的按钮权限。 */
+/** 采购付款审核和退回的按钮权限。 */
 export const PAYMENT_AUDIT = 'fdmplatform:procurement-payments:audit';
 /** 采购登记的付款等财务审核时的 approvalStage。 */
 export const FINANCE_STAGE = 'FINANCE';
@@ -358,7 +358,7 @@ export function financeRecordStatus(record: {
   if (reviewedPayment(record)) return paymentStatus(record).label;
   return financeStatus(record.status);
 }
-/** 采购直接登记的付款（挂采购单或付款发票、不是金智迁入的）：要财务审核付款。 */
+/** 使用专用付款登记表单的单据。请款或报销生成的付款沿用包含来源的表单。 */
 export function reviewedPayment(record: {
   migration?: unknown;
   sourceType?: unknown;
@@ -367,7 +367,9 @@ export function reviewedPayment(record: {
   return (
     record.type === 'PAYMENT' &&
     !record.migration &&
-    ['PURCHASE_INVOICE', 'PURCHASE_ORDER'].includes(String(record.sourceType))
+    ['OTHER', 'PURCHASE_INVOICE', 'PURCHASE_ORDER'].includes(
+      String(record.sourceType),
+    )
   );
 }
 export type PaymentStep = 'DONE' | 'REGISTER' | 'REVIEW';
@@ -412,12 +414,12 @@ export const paymentActionNames: Record<string, string> = {
   REJECT: '财务退回',
   REVERSE: '退款 / 冲销',
   SET_NO_INVOICE: '设置收票',
-  SUBMIT: '提交财务审核',
+  SUBMIT: '提交付款审批',
   UPDATE: '修改',
   UPLOAD: '上传回单',
   WITHDRAW: '撤回',
 };
-/** 登记付款之后的提示：提交审核、钉钉审批或财务直接确认。 */
+/** 登记付款之后按实际状态提示。 */
 export function paymentSavedMessage(record: {
   approvalStage?: unknown;
   code?: string;
@@ -430,7 +432,10 @@ export function paymentSavedMessage(record: {
     return `${name}已提交钉钉审批，通过后计入已付`;
   if (record.status === 'SUBMITTED')
     return `${name}已提交财务审核，财务确认付款后计入已付`;
-  return subject ? `已确认付款「${subject}」` : '已确认付款';
+  if (record.status === 'CONFIRMED')
+    return subject ? `已确认付款「${subject}」` : '已确认付款';
+  if (record.status === 'DRAFT') return `${name}草稿已保存`;
+  return `${name}已更新`;
 }
 /** 钉钉审批中的提示；发起失败时说明原因和处理办法。 */
 export function dingTalkApprovalMessage(record: { approval?: unknown }) {

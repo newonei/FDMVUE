@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 
-import { Input, Select } from 'ant-design-vue';
+import { Alert, Input, Select } from 'ant-design-vue';
 
 import { listCashAccountOptions } from '#/api/fdmcaiwu/bank-account';
 
@@ -19,6 +19,16 @@ const accountText = defineModel<string | undefined>('accountText');
 const accounts = ref<Awaited<ReturnType<typeof listCashAccountOptions>>>([]);
 const loading = ref(false);
 const unavailable = ref(false);
+const companyMismatch = computed(() => {
+  const account = accounts.value.find((entry) => entry.id === accountId.value);
+  return (
+    props.companyId !== undefined &&
+    props.companyId !== null &&
+    account?.companyId !== undefined &&
+    account.companyId !== null &&
+    account.companyId !== props.companyId
+  );
+});
 
 const options = computed(() => {
   const result = accounts.value.map((account) => {
@@ -50,8 +60,8 @@ const options = computed(() => {
 });
 
 watch(
-  () => [props.payerSelected && props.open, props.companyId] as const,
-  async ([selected, companyId], _previous, onCleanup) => {
+  () => props.payerSelected && props.open,
+  async (selected, _previous, onCleanup) => {
     accounts.value = [];
     unavailable.value = false;
     loading.value = false;
@@ -62,7 +72,7 @@ watch(
     });
     loading.value = true;
     try {
-      const loaded = await listCashAccountOptions(companyId);
+      const loaded = await listCashAccountOptions(undefined, true);
       if (!stale) accounts.value = loaded;
     } catch {
       if (!stale) unavailable.value = true;
@@ -105,6 +115,12 @@ function pickAccount(value: unknown) {
       v-model:value="accountText"
       :disabled="disabled"
       placeholder="填写付款账户"
+    />
+    <Alert
+      v-if="companyMismatch"
+      message="所属不一致，请核对付款账户的归属公司。"
+      show-icon
+      type="warning"
     />
     <small v-if="unavailable" class="cash-account-field__status">
       账户列表暂不可用，可填写付款账户。

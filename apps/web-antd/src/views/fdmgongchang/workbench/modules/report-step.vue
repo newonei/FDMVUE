@@ -25,7 +25,7 @@ import '../../shared/report-spec.css';
 
 /**
  * 报实际产出：良品与不良品分别登记，规格按本工序计划和已领材料带出；
- * 这批做完了还是先报一部分；做完时可以把没用完的料退回去。
+ * 支持分批报工，也可在完工时结算余料。
  */
 const props = defineProps<{ embedded?: boolean; orderActions?: boolean }>();
 const emit = defineEmits<{ back: []; next: []; supplement: [] }>();
@@ -55,6 +55,7 @@ const errors = ref<string[]>([]);
 
 /** 计划量自动带入；理论开片量仍作领料与规格的核对参考。 */
 const slicing = computed(() => job.process?.code === 'SLICE');
+const laminating = computed(() => job.process?.code === 'LAMINATE');
 const tracksMaterials = computed(() => job.process?.code !== 'MIX');
 const planThicknessError = computed(() => slicePlanThicknessError(job));
 const finishingWithoutOutput = computed(() => job.finish && canFinishWithoutOutput(job));
@@ -103,7 +104,7 @@ function next() {
             <AttrFields
               v-if="(slicing || showEditor) && editable.length > 0"
               v-model="line.attrs"
-              :color-choices="job.process?.code === 'LAMINATE' ? inputColors : undefined"
+              :color-choices="laminating ? inputColors : undefined"
               :fields="editable"
               :id-prefix="`${idPrefix}wb-${line.key}`"
               :options="job.options!"
@@ -111,7 +112,7 @@ function next() {
             />
           </div>
 
-          <LaminationCounters v-if="job.process?.code === 'LAMINATE' && line.attrs.frontColor && line.attrs.backColor" :line="line" :id-prefix="`${idPrefix}laminate-${line.key}`" :options="job.options" :unit="outputUnit" />
+          <LaminationCounters v-if="laminating && line.attrs.frontColor && line.attrs.backColor" :line="line" :id-prefix="`${idPrefix}laminate-${line.key}`" :options="job.options" :unit="outputUnit" />
           <template v-else>
             <ReportQuantityFields :counted-good="job.process?.code === 'MIX'" :id-prefix="idPrefix" :line="line" :unit="outputUnit" />
             <p class="m-0 text-base tabular-nums" aria-live="polite">良品 <b>{{ formatQty(line.goodQuantity) }} {{ outputUnit }}</b></p>
@@ -134,7 +135,10 @@ function next() {
         </label>
         <p v-if="props.embedded && finishingWithoutOutput" class="m-0 text-sm text-muted-foreground">已有报工记录，本次只完工。</p>
 
-        <section v-if="tracksMaterials && !job.createFinish && job.finish && job.order" class="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-3">
+        <p v-if="laminating && (job.finish || job.createFinish)" class="m-0 rounded-md bg-muted p-2.5 text-sm">
+          完工时，系统按累计良品和正反面瑕疵计算剩余片材，自动退回原仓库、原批次。
+        </p>
+        <section v-else-if="tracksMaterials && !job.createFinish && job.finish && job.order" class="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-3">
           <span class="text-sm font-bold">有没用完的料？填退回多少（没有就不用填）</span>
           <div
             v-for="input in (job.order.inputs ?? []).filter((i) => i.stage !== 'AUX')"

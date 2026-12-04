@@ -61,6 +61,7 @@ import { formatTemporalField } from '../date-display';
 import { personLabel } from '../directory';
 import { contractLabel, documentLabel } from '../document-label';
 import { receiptFxDisplay } from '../finance/exchange-rates/model';
+import DocumentPrintButton from '../printing/DocumentPrintButton.vue';
 import ProcurementStatusBadge from '../purchase/components/ProcurementStatusBadge.vue';
 import {
   isHistoricalRequest,
@@ -223,6 +224,16 @@ const config = computed(() => documentDefinitions[props.kind]);
 const aiCheckType = computed(() => contractRecordAiCheckTypes[props.kind]);
 /** 回款记录用金智式抬头 + 分组字段，其它单据沿用通用字段表 */
 const receipt = computed(() => props.kind === 'receipts');
+const printTarget = computed(() => {
+  if (!record.value || !contract.value) return undefined;
+  const id = record.value.id;
+  const contractId = contract.value.id;
+  if (props.kind === 'orders')
+    return { type: 'PURCHASE_ORDER', id, contractId } as const;
+  if (receipt.value)
+    return { type: 'CUSTOMER_RECEIPT', id, contractId } as const;
+  return undefined;
+});
 const refund = computed(() => props.kind === 'refunds');
 const request = computed(() => props.kind === 'requests');
 const invoice = computed(() => props.kind === 'invoices');
@@ -768,6 +779,11 @@ const mainAction = computed(() => {
   >
     <template #extra>
       <Space>
+        <DocumentPrintButton
+          v-if="printTarget"
+          :target="printTarget"
+          :disabled="loading || childOpen"
+        />
         <template v-if="canConvert">
           <Button
             v-if="contract?.allowedActions.includes('CREATE_QUOTES')"

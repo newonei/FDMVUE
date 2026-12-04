@@ -32,6 +32,7 @@ import { getSimpleRoleList } from '#/api/system/role';
 import { getSimpleUserList } from '#/api/system/user';
 
 import { errorText } from '../../data';
+import PrintTemplateSettings from '../../printing/PrintTemplateSettings.vue';
 import ApprovalImportDialog from './ApprovalImportDialog.vue';
 import ApprovalNodeTable from './ApprovalNodeTable.vue';
 import ApprovalRuleEditor from './ApprovalRuleEditor.vue';
@@ -52,6 +53,7 @@ const departmentOptions = ref<Option[]>([]);
 const activeDocType = ref('');
 const expandedRules = ref<string[]>([]);
 const importOpen = ref(false);
+const printSettingsOpen = ref(false);
 const pageError = ref('');
 const loadFailed = ref(false);
 const loading = ref(false);
@@ -253,6 +255,12 @@ onMounted(load);
         >
           保存配置
         </Button>
+        <Button
+          v-if="hasAccessByRoles(['super_admin'])"
+          @click="printSettingsOpen = true"
+        >
+          单据打印模板
+        </Button>
       </Space>
 
       <Alert v-if="pageError" :message="pageError" type="error" show-icon>
@@ -280,6 +288,12 @@ onMounted(load);
 
           <div class="config-content">
             <Alert
+              v-if="activeConfig.docType === 'PAYMENT'"
+              type="info"
+              show-icon
+              message="每笔采购付款都需审批。请启用钉钉审批，并配置原有审批节点作为默认流程。"
+            />
+            <Alert
               v-if="
                 activeConfig.docType === 'SHIPMENT_NOTE' &&
                 activeConfig.supportsRuntime !== false
@@ -295,7 +309,13 @@ onMounted(load);
               show-icon
             />
             <Space v-else wrap>
-              <span>人民币低于此金额免审批</span>
+              <span>
+                {{
+                  activeConfig.docType === 'PAYMENT'
+                    ? '人民币专属规则起审金额'
+                    : '人民币低于此金额免审批'
+                }}
+              </span>
               <InputNumber
                 :disabled="!canEdit"
                 :min="0"
@@ -401,7 +421,13 @@ onMounted(load);
             >
               <div class="section-heading">
                 <strong>原有审批节点</strong>
-                <span class="muted"> 未启用匹配规则时使用原有审批节点。 </span>
+                <span class="muted">
+                  {{
+                    activeConfig.docType === 'PAYMENT'
+                      ? '默认流程必填。未匹配规则或低于专属规则起审金额时使用原有审批节点。'
+                      : '未启用匹配规则时使用原有审批节点。'
+                  }}
+                </span>
               </div>
               <ApprovalNodeTable
                 v-model="activeConfig.nodes"
@@ -446,6 +472,10 @@ onMounted(load);
         show-icon
       />
     </Modal>
+    <PrintTemplateSettings
+      v-if="printSettingsOpen"
+      @close="printSettingsOpen = false"
+    />
   </Page>
 </template>
 
