@@ -36,7 +36,6 @@ const props = defineProps<{
   files: ProcurementFinanceFile[];
   hidePayment?: boolean;
   record: ProcurementFinanceRecord;
-  userNames?: Record<string, string>;
 }>();
 const emit = defineEmits<{
   action: [action: string];
@@ -276,7 +275,6 @@ function factName(value: unknown) {
           {{
             record.applicantName ||
             record.createdByName ||
-            userNames?.[String(record.createdBy)] ||
             (record.createdBy ? `用户 #${record.createdBy}` : '未提供')
           }}
         </Descriptions.Item>

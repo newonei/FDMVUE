@@ -26,7 +26,7 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { getDirectory, newIdempotencyKey } from '#/api/fdmplatform';
+import { newIdempotencyKey } from '#/api/fdmplatform';
 import { downloadBusinessDocumentFile } from '#/api/fdmplatform/business-documents';
 import { getExpenseContext } from '#/api/fdmplatform/expense';
 import { getProcurementSettings } from '#/api/fdmplatform/procurement';
@@ -119,7 +119,6 @@ const enabled = ref(false);
 const formRef = ref<InstanceType<typeof FinanceForm>>();
 const reimbursementRef = ref<InstanceType<typeof ReimbursementForm>>();
 const reimbursementInfoOpen = ref(false);
-const userNames = ref<Record<string, string>>({});
 const fileInput = ref<HTMLInputElement>();
 const attachmentPreview = ref<InstanceType<typeof AttachmentPreview>>();
 const previewingFile = ref('');
@@ -323,18 +322,6 @@ async function load() {
   actionFiles.value = [];
   pageError.value = '';
   operationKeys.clear();
-  if (props.type === 'REIMBURSEMENT') {
-    void getDirectory(0)
-      .then((directory) => {
-        if (run === sequence)
-          userNames.value = Object.fromEntries(
-            directory.users.map((user) => [String(user.id), user.nickname]),
-          );
-      })
-      .catch(() => {
-        /* IDs remain visible when the directory is temporarily unavailable. */
-      });
-  }
   if (!props.recordId) return;
   loading.value = true;
   try {
@@ -1148,7 +1135,6 @@ const drawerTitle = computed(() => {
           v-else-if="record && type === 'REIMBURSEMENT'"
           :record="record"
           :files="files"
-          :user-names="userNames"
           :busy="busy || childOpen"
           :hide-payment="hidePayment"
           @action="openAction"
@@ -1403,10 +1389,7 @@ const drawerTitle = computed(() => {
               rows(record.history).map((entry) => ({
                 ...entry,
                 actor:
-                  (record?.actorNames as Record<string, string> | undefined)?.[
-                    String(entry.actorId)
-                  ] ||
-                  userNames[String(entry.actorId)] ||
+                  record?.actorNames?.[String(entry.actorId)] ||
                   `用户 #${entry.actorId}`,
                 action:
                   (type === 'REIMBURSEMENT'

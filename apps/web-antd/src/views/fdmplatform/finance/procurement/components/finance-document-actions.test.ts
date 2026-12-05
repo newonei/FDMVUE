@@ -198,12 +198,17 @@ vi.mock('../../../documents/MigrationSource.vue', () => ({
 }));
 vi.mock('../../../components/RecordTable.vue', () => ({
   default: defineComponent({
-    props: { data: { type: Array, default: () => [] } },
+    props: {
+      data: { type: Array<Record<string, unknown>>, default: () => [] },
+    },
     setup(props, { slots }) {
       return () =>
         h(
           'div',
-          props.data.map((record) => slots.action?.({ record })),
+          props.data.map((record) => [
+            typeof record.actor === 'string' ? record.actor : null,
+            slots.action?.({ record }),
+          ]),
         );
     },
   }),
@@ -439,10 +444,12 @@ beforeEach(() => {
   });
 });
 describe('专用报销表单保存和提交', () => {
-  it('从报销表单内的审批区预览当前草稿', async () => {
+  it('仅有员工报销权限时可打开新建表单并预览审批，无需请求通用人员目录', async () => {
+    mocks.directory.mockRejectedValueOnce(new Error('没有业务平台的菜单权限'));
     mocks.previewApproval.mockResolvedValueOnce(null);
     const host = await mount({ type: 'REIMBURSEMENT', recordId: undefined });
 
+    expect(mocks.directory).not.toHaveBeenCalled();
     click(host.querySelector('[data-reimbursement-form]')!, '编辑审批流程');
 
     await vi.waitFor(() =>
@@ -578,6 +585,9 @@ describe('专用报销表单保存和提交', () => {
       ...document('SUBMITTED'),
       type: 'REIMBURSEMENT',
       allowedActions: [],
+      applicantName: '费用申请员工',
+      actorNames: { 8: '报销审核员工' },
+      history: [{ actorId: 8, action: 'APPROVE' }],
       expenses: [{ id: 'expense', evidenceRefs: ['receipt', 'payment'] }],
       summary: {
         complete: false,
@@ -595,6 +605,9 @@ describe('专用报销表单保存和提交', () => {
       ],
     });
     const host = await mount({ type: 'REIMBURSEMENT' });
+    expect(mocks.directory).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('费用申请员工');
+    expect(host.textContent).toContain('报销审核员工');
     expect(host.textContent).toContain('付款资料待核实');
     expect(host.textContent).toContain('待核实');
     expect(host.textContent).not.toContain('登记本次付款');
