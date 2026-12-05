@@ -10,9 +10,14 @@ export function submitWithAttachments<T>(
   path: string,
   request: unknown,
   files: File[],
-  categories?: string[],
+  options: { allowInvoiceXml?: boolean; categories?: string[] } = {},
 ) {
-  const form = submissionFormData(request, files, categories);
+  const form = submissionFormData(
+    request,
+    files,
+    options.categories,
+    options.allowInvoiceXml,
+  );
   // The standard uploader indexes arrays; these endpoints require repeated "files" parts.
   return withUploadProgress(files, (onUploadProgress) =>
     requestClient.post<T>(`/fdmplatform/v1/submissions${path}`, form, {

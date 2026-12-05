@@ -11,7 +11,7 @@ const routes: RouteRecordRaw[] = [
     children: [
       {
         path: 'process-instance/detail',
-        component: () => import('#/views/bpm/processInstance/detail/index.vue'),
+        component: () => import('#/views/fdmbpm/instances/detail.vue'),
         name: 'BpmProcessInstanceDetail',
         meta: {
           title: '流程详情',

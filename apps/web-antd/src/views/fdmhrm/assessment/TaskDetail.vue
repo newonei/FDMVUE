@@ -30,6 +30,7 @@ import {
   withdrawAssessment,
 } from '#/api/fdmhrm/assessment';
 import { options as methodOptions } from '#/api/fdmhrm/preference';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 
 import PersonalInterpretation from './PersonalInterpretation.vue';
 const props = defineProps<{ id: number; manage: boolean; self: boolean }>();
@@ -171,6 +172,14 @@ async function revoke() {
     :title="detail?.title || '测评详情'"
     @close="emit('close')"
   >
+    <template #extra>
+      <ApprovalReminderButton
+        v-if="detail?.canRemind"
+        :approval-id="detail.id"
+        button-type="default"
+        source="HR_ASSESSMENT"
+      />
+    </template>
     <template v-if="detail">
       <div class="mb-3">
         {{ detail.subjectName }} · V{{ detail.versionNo }} · 有效至

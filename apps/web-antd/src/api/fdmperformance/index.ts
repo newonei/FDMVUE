@@ -402,6 +402,7 @@ export namespace JixiaoApi {
 
   export interface InstanceRemindReq {
     instanceIds: number[];
+    revisions?: Record<number, string>;
   }
 
   export interface TaskReq {
@@ -804,10 +805,13 @@ export function cancelInstance(data: { instanceId: number; reason: string }) {
 }
 
 export function remindInstances(data: JixiaoApi.InstanceRemindReq) {
-  return requestClient.post<number>(
-    '/fdmperformance/assessment/instance/remind',
-    data,
-  );
+  return requestClient.post<{
+    failedCount: number;
+    failures: { instanceId: number; reason: string }[];
+    partialCount: number;
+    sentCount: number;
+    unknownCount: number;
+  }>('/fdmperformance/assessment/instance/remind/batch', data);
 }
 
 export function getInstance(id: number) {

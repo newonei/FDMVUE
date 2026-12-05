@@ -92,8 +92,15 @@ export interface ApprovalRecord {
 }
 
 export interface DocumentApprovalView {
+  approvalId?: string;
   canAction: boolean;
+  canRemind?: boolean;
+  contractId?: null | string;
   createTime?: number;
+  docType?: ApprovalDocType;
+  documentId?: string;
+  documentNo?: string;
+  documentTitle?: string;
   finishTime?: number;
   formFields?: { name: string; value: string }[];
   lastError?: null | string;
@@ -108,6 +115,8 @@ export interface DocumentApprovalView {
   state?: 'AGREED' | 'REFUSED' | 'RUNNING' | 'TERMINATED';
   /** FDM 发起记录状态。 */
   status: string;
+  /** 本次查询已将审批终态回写到 FDM。 */
+  synchronized?: boolean;
 }
 
 export interface DocumentApprovalTarget {

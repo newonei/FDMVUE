@@ -10,7 +10,7 @@ import type {
   MyApprovalScope,
 } from '#/api/fdmplatform/my-approvals';
 
-import { createApp, defineComponent, h, nextTick } from 'vue';
+import { createApp, defineComponent, h, nextTick, watch } from 'vue';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,9 +26,11 @@ const mocks = vi.hoisted(() => ({
   approval: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
+  reloadApproval: vi.fn(),
   remainsActionable: vi.fn<() => boolean>(),
   reviewStatuses: vi.fn(),
   routeQuery: {} as Record<string, string | undefined>,
+  synchronizedOriginal: vi.fn<() => DocumentApprovalView>(),
 }));
 
 vi.mock('vue-router', () => ({
@@ -102,20 +104,29 @@ vi.mock('#/components/fdm-resizable-drawer', () => ({
 vi.mock('../components/DocumentApprovalPanel.vue', () => ({
   default: defineComponent({
     props: {
+      initialView: Object as PropType<DocumentApprovalView>,
       target: {
         type: Object as PropType<DocumentApprovalTarget>,
         required: true,
       },
     },
     emits: ['changed'],
-    setup:
-      (props, { emit }) =>
-      () =>
+    setup(props, { emit, expose }) {
+      expose({ reload: mocks.reloadApproval });
+      watch(
+        () => props.initialView,
+        (view) => {
+          if (view?.synchronized) emit('changed', props.target, view);
+        },
+        { immediate: true },
+      );
+      return () =>
         h(
           'button',
           {
             'data-contract-id': props.target.contractId,
             'data-document-type': props.target.docType,
+            'data-initial-approval-id': props.initialView?.approvalId,
             onClick: () => {
               const canAction = Boolean(mocks.remainsActionable());
               const state = canAction ? 'RUNNING' : 'AGREED';
@@ -130,7 +141,8 @@ vi.mock('../components/DocumentApprovalPanel.vue', () => ({
             },
           },
           props.target.approvalId,
-        ),
+        );
+    },
   }),
 }));
 function originalDrawer(
@@ -140,7 +152,7 @@ function originalDrawer(
 ) {
   return defineComponent({
     props,
-    emits: ['close'],
+    emits: ['close', 'updated'],
     setup:
       (props, { emit }) =>
       () =>
@@ -151,7 +163,25 @@ function originalDrawer(
             'aria-label': kind,
             'data-source': identity(props),
           },
-          [h('button', { onClick: () => emit('close') }, '关闭原单')],
+          [
+            h('button', { onClick: () => emit('close') }, '关闭原单'),
+            ...(kind === '合同订单详情'
+              ? [
+                  h(
+                    'button',
+                    {
+                      onClick: () =>
+                        emit(
+                          'updated',
+                          'contract' in props ? props.contract : undefined,
+                          mocks.synchronizedOriginal(),
+                        ),
+                    },
+                    '同步原单',
+                  ),
+                ]
+              : []),
+          ],
         ),
   });
 }
@@ -333,6 +363,12 @@ describe('my approvals', () => {
         approvalDialog()?.querySelector(`[data-document-type="${docType}"]`)
           ?.textContent,
       ).toBe('approval-1');
+      expect(
+        approvalDialog()?.querySelector(
+          '[data-initial-approval-id="approval-1"]',
+        ),
+      ).toBeTruthy();
+      expect(mocks.approval).toHaveBeenCalledTimes(1);
       await click('打开原单');
       expect(
         root?.querySelector('[data-approval-id="approval-1"]')?.textContent,
@@ -340,6 +376,67 @@ describe('my approvals', () => {
       expect(mocks.contract).not.toHaveBeenCalled();
     },
   );
+
+  it('refreshes the list when a linked approval is synchronized on opening', async () => {
+    mocks.routeQuery.approvalId = 'approval-1';
+    mocks.routeQuery.docType = 'SALES_CONTRACT';
+    mocks.page.mockResolvedValue({ list: [], partial: false, total: 0 });
+    mocks.approval.mockResolvedValue({
+      approvalId: 'approval-1',
+      canAction: false,
+      docType: 'SALES_CONTRACT',
+      documentId: 'contract-1',
+      documentTitle: '已通过的合同',
+      nodes: [],
+      originator: { name: '测试申请人' },
+      state: 'AGREED',
+      status: 'AGREED',
+      synchronized: true,
+    });
+
+    mountWorkbench();
+
+    await vi.waitFor(() =>
+      expect(approvalDialog()?.textContent).toContain('已通过的合同'),
+    );
+    expect(mocks.approval).toHaveBeenCalledTimes(1);
+    expect(mocks.page).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses the original document synchronization for the open approval', async () => {
+    const approval = row('contract-attempt', true);
+    mocks.page.mockResolvedValue({
+      list: [approval],
+      partial: false,
+      total: 1,
+    });
+    mocks.contract.mockResolvedValue({ id: approval.id });
+    mocks.synchronizedOriginal.mockReturnValue({
+      approvalId: approval.approvalId,
+      canAction: false,
+      nodes: [],
+      originator: { name: '测试申请人', userId: 1 },
+      records: [],
+      state: 'AGREED',
+      status: 'AGREED',
+      synchronized: true,
+    });
+    mountWorkbench();
+    await vi.waitFor(() => expect(findButton(approval.title)).toBeTruthy());
+    await click(approval.title);
+    await click('打开原单');
+    await vi.waitFor(() => expect(findButton('同步原单')).toBeTruthy());
+
+    await click('同步原单');
+
+    expect(mocks.reloadApproval).not.toHaveBeenCalled();
+    expect(mocks.page).toHaveBeenCalledTimes(2);
+    expect(
+      approvalDialog()?.querySelector(
+        '[data-initial-approval-id="contract-attempt"]',
+      ),
+    ).toBeTruthy();
+  });
 
   it('opens a linked purchase request instance and its read-only source without contract access', async () => {
     mocks.routeQuery.approvalId = 'purchase-approval-1';

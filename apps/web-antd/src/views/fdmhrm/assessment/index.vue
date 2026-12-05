@@ -73,6 +73,17 @@ const list = ref<Task[]>([]);
 const total = ref(0);
 const page = ref(1);
 const detail = ref<number>();
+watch(
+  () => route.query.assessmentTaskId,
+  (taskId) => {
+    const id = typeof taskId === 'string' ? Number(taskId) : 0;
+    if (!read.value || !Number.isSafeInteger(id) || id <= 0) return;
+    application.value = Number(route.query.applicationId) || 0;
+    tab.value = 'tasks';
+    detail.value = id;
+  },
+  { immediate: true },
+);
 const editing = ref(false);
 const version = ref<Version>();
 const issuing = ref(false);

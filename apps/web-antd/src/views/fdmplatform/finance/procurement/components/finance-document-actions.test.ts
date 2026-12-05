@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   download: vi.fn(),
   directory: vi.fn(),
+  expenseContext: vi.fn(),
   files: vi.fn(),
   counter: 0,
   pending: [] as File[],
@@ -25,12 +26,7 @@ vi.mock('#/api/fdmplatform', () => ({
   getDirectory: mocks.directory,
 }));
 vi.mock('#/api/fdmplatform/expense', () => ({
-  getExpenseContext: vi.fn().mockResolvedValue({
-    entities: [
-      { id: 'cost', name: '费用公司', usages: ['COST'] },
-      { id: 'pay', name: '付款公司', usages: ['PAY'] },
-    ],
-  }),
+  getExpenseContext: mocks.expenseContext,
 }));
 vi.mock('#/api/fdmplatform/document-approval', () => ({
   getDocumentApproval: () => Promise.resolve(null),
@@ -422,6 +418,12 @@ beforeEach(() => {
     departments: [],
     companies: [],
   });
+  mocks.expenseContext.mockResolvedValue({
+    entities: [
+      { id: 'cost', name: '费用公司', usages: ['COST'] },
+      { id: 'pay', name: '付款公司', usages: ['PAY'] },
+    ],
+  });
   mocks.action.mockResolvedValue({
     ...document(),
     version: 6,
@@ -748,6 +750,33 @@ describe('专用报销表单保存和提交', () => {
 });
 
 describe('财务关联单据在原详情内办理', () => {
+  it.each([
+    { payerEntityId: 'selected-by-applicant', payerFields: 0 },
+    { payerEntityId: undefined, payerFields: 1 },
+  ])(
+    '旧财务审核仅在原单缺付款公司时补选（$payerFields）',
+    async ({ payerEntityId, payerFields }) => {
+      mocks.read.mockResolvedValue({
+        ...document('SUBMITTED'),
+        type: 'REIMBURSEMENT',
+        allowedActions: ['APPROVE'],
+        approvalStage: 'FINANCE',
+        payerEntityId,
+      });
+      const host = await mount({ type: 'REIMBURSEMENT' });
+      click(host, '同意');
+      await vi.waitFor(() => {
+        const fields = JSON.parse(
+          host.querySelector('[data-fields]')!.textContent!,
+        ) as { key: string }[];
+        expect(fields.some(({ key }) => key === 'expenseEntityId')).toBe(true);
+        expect(
+          fields.filter(({ key }) => key === 'payerEntityId'),
+        ).toHaveLength(payerFields);
+      });
+    },
+  );
+
   it('采购请款直接打开付款子弹窗，带入来源与余额，保存刷新父单而不覆盖为付款记录', async () => {
     const source = {
       ...document('APPROVED'),
@@ -814,13 +843,17 @@ describe('财务关联单据在原详情内办理', () => {
     expect(host.textContent).not.toContain('登记本次付款');
   });
 
-  it('合同中嵌入的报销详情无需外部 create 监听即可新建付款及成本分配', async () => {
+  it('报销详情带入已选公司及账户登记付款，保留成本分配入口', async () => {
     mocks.read.mockResolvedValue({
       ...document('APPROVED'),
       type: 'REIMBURSEMENT',
       allowedActions: [],
       contractId: 'contract-1',
       orderId: '',
+      payerEntityId: 'payer-1',
+      payerSnapshot: { name: '甲公司' },
+      payerAccount: '甲公司基本户（尾号 9876）',
+      payerBankAccountId: 42,
       summary: {
         complete: true,
         paidAmount: '0',
@@ -828,11 +861,17 @@ describe('财务关联单据在原详情内办理', () => {
       },
     });
     const host = await mount({ type: 'REIMBURSEMENT' });
+    expect(host.textContent).toContain('甲公司基本户（尾号 9876）');
     click(host, '登记本次付款');
     await nextTick();
-    expect(
-      host.querySelector<HTMLElement>('[data-form-type="PAYMENT"]'),
-    ).toBeTruthy();
+    const payment = host.querySelector<HTMLElement>(
+      '[data-form-type="PAYMENT"]',
+    )!;
+    expect(JSON.parse(payment.dataset.formContext!)).toMatchObject({
+      payerEntityId: 'payer-1',
+      payerBankAccountId: 42,
+      payerAccount: '甲公司基本户（尾号 9876）',
+    });
     (
       host.querySelectorAll('[data-close-drawer]')[1] as HTMLButtonElement
     ).click();

@@ -9,6 +9,10 @@ import type { DocumentKind } from '../../documents/model';
 import type { AttachmentView, Contract, DocumentRow } from '#/api/fdmplatform';
 import type { MigrationInfo } from '#/api/fdmplatform/business-documents';
 import type {
+  DocumentApprovalTarget,
+  DocumentApprovalView,
+} from '#/api/fdmplatform/document-approval';
+import type {
   CreatedProcurementOrders,
   ProcurementFile,
   ProcurementOrderRow,
@@ -167,7 +171,10 @@ import '../components/procurement.css';
 const props = defineProps<{
   embeddedOrder?: { contractId: string; orderId: string };
 }>();
-const emit = defineEmits<{ close: []; updated: [] }>();
+const emit = defineEmits<{
+  close: [];
+  updated: [approval?: DocumentApprovalView];
+}>();
 const route = useOwnedRoute();
 const router = useRouter();
 const { keepAlive } = usePreferences();
@@ -1376,6 +1383,14 @@ async function refreshFacts() {
   } catch (error) {
     pageError.value = errorText(error);
   }
+}
+function approvalChanged(
+  _target: DocumentApprovalTarget,
+  result: DocumentApprovalView,
+) {
+  if (!result.synchronized) return loadDetail();
+  if (embedded.value) emit('updated', result);
+  return refreshFacts();
 }
 function createRelated(kind: DocumentKind, action: string) {
   if (!active.value || childOpen.value) return;
@@ -2686,7 +2701,7 @@ watch(financeType, (value, previous) => {
                 contractId: view.contractId,
                 id: String(view.order.id ?? view.id),
               }"
-              @changed="loadDetail"
+              @changed="approvalChanged"
             />
             <OrderSummaryCards
               :currency="

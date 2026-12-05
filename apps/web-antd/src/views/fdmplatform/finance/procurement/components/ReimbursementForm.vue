@@ -3,6 +3,8 @@ import type { ReimbursementLine } from './reimbursement-form';
 
 import type {
   ExpenseContext,
+  ExpenseInvoiceRecognition,
+  ExpensePaymentAccount,
   ExpenseSourceRow,
 } from '#/api/fdmplatform/expense';
 import type {
@@ -11,7 +13,15 @@ import type {
   ProcurementFinanceType,
 } from '#/api/fdmplatform/procurement-finance';
 
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue';
 
 import { formatDate } from '@vben/utils';
 
@@ -27,13 +37,18 @@ import {
 } from 'ant-design-vue';
 
 import { newIdempotencyKey } from '#/api/fdmplatform';
-import { getExpenseContext, getExpenseSource } from '#/api/fdmplatform/expense';
+import {
+  getExpenseContext,
+  getExpensePaymentAccounts,
+  getExpenseSource,
+  recognizeExpenseInvoices,
+} from '#/api/fdmplatform/expense';
 import { downloadProcurementFinanceFile } from '#/api/fdmplatform/procurement-finance';
 import {
-  ATTACHMENT_ACCEPT,
   ATTACHMENT_FORMAT_TEXT,
   ATTACHMENT_LIMIT_TEXT,
   attachmentSize,
+  REIMBURSEMENT_ATTACHMENT_ACCEPT,
   submissionFilesError,
 } from '#/api/fdmplatform/submission-files';
 import {
@@ -49,8 +64,12 @@ import { downloadBlob } from '../../../purchase/manage/model';
 import { reimbursementGroupLabels } from '../reimbursements/groups';
 import ExpenseSourcePicker from './ExpenseSourcePicker.vue';
 import {
+  appendReimbursementInvoices,
   copyReimbursementLine,
+  EXPENSE_INVOICE_ACCEPT,
+  expenseInvoiceFilesError,
   localDate,
+  pendingFileKey,
   reimbursementDraft,
   reimbursementFiles,
   reimbursementLine,
@@ -69,6 +88,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   pendingFiles: [files: File[]];
+  recognizingInvoices: [active: boolean];
   save: [payload: Record<string, unknown>];
   submit: [payload: Record<string, unknown>];
 }>();
@@ -82,6 +102,14 @@ const sections = [
 type ExpenseSource = Pick<ReimbursementLine, 'contractId' | 'orderId'>;
 
 const root = ref<HTMLElement>();
+const invoiceInput = ref<HTMLInputElement>();
+const recognizingInvoices = ref(false);
+const saving = computed(() => props.saving || recognizingInvoices.value);
+const invoiceNotice = ref<{
+  message: string;
+  type: 'error' | 'success' | 'warning';
+}>();
+let invoiceRequest: AbortController | undefined;
 const lineDetail = ref<{ key: string; kind: 'source' | 'voucher' }>();
 const form = reactive(reimbursementDraft({}, newIdempotencyKey));
 const me = ref<ExpenseContext>();
@@ -96,6 +124,9 @@ const requiresContract = computed(
 const pageError = ref('');
 const lookupError = ref('');
 const loadingOptions = ref(false);
+const paymentAccounts = ref<ExpensePaymentAccount[]>([]);
+const accountState = ref<'failed' | 'idle' | 'loading' | 'ready'>('idle');
+const reloadAccounts = ref(0);
 const errorField = ref('');
 const baseline = ref('');
 const pickerKey = ref<string>();
@@ -129,9 +160,105 @@ const applicantDept = computed(() =>
 const applicationDate = computed(() =>
   formatDate(props.record?.createdAt ?? localDate()),
 );
-function pendingFileKey(file: File) {
-  return JSON.stringify([file.name, file.size, file.lastModified, file.type]);
+const selectedPayer = computed(() =>
+  me.value?.payers?.find(({ id }) => id === form.payerEntityId),
+);
+const payerUnavailable = computed(
+  () => !!form.payerEntityId && !!me.value?.payers && !selectedPayer.value,
+);
+const payerOptions = computed(() => {
+  const options = (me.value?.payers ?? []).map(({ id, name }) => ({
+    label: name,
+    value: id,
+    disabled: false,
+  }));
+  if (form.payerEntityId && !selectedPayer.value)
+    options.push({
+      label: props.record?.payerSnapshot?.name || '已选付款公司',
+      value: form.payerEntityId,
+      disabled: true,
+    });
+  return options;
+});
+const selectedAccount = computed(() =>
+  paymentAccounts.value.find(({ id }) => id === form.payerBankAccountId),
+);
+const accountUnavailable = computed(
+  () =>
+    accountState.value === 'ready' &&
+    !!form.payerBankAccountId &&
+    !selectedAccount.value,
+);
+const accountOptions = computed(() => {
+  const options = paymentAccounts.value.map((account) => ({
+    label: [
+      account.name,
+      account.bankName === account.name ? undefined : account.bankName,
+      account.accountNumberTail ? `尾号 ${account.accountNumberTail}` : '',
+      account.currency,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    value: account.id,
+    disabled: false,
+  }));
+  if (form.payerBankAccountId && !selectedAccount.value)
+    options.push({
+      label: form.payerAccount || '已选付款账户',
+      value: form.payerBankAccountId,
+      disabled: true,
+    });
+  return options;
+});
+const payerHint = computed(() => {
+  if (payerUnavailable.value) return '原付款公司已不可选，请重新选择。';
+  if (me.value?.payers?.length === 0) return '当前暂无可选付款公司。';
+  return undefined;
+});
+const accountHint = computed(() => {
+  if (accountUnavailable.value) return '原付款账户已不可选，请改选或清空。';
+  if (accountState.value === 'failed') return '付款账户加载失败。';
+  if (accountState.value === 'ready' && paymentAccounts.value.length === 0)
+    return '该公司暂无可选账户，可由财务在登记付款时选择。';
+  return undefined;
+});
+
+function pickPayer(value: unknown) {
+  const id = typeof value === 'string' ? value : '';
+  if (form.payerEntityId === id) return;
+  form.payerEntityId = id;
+  form.payerBankAccountId = undefined;
+  form.payerAccount = '';
 }
+function pickAccount(value: unknown) {
+  form.payerBankAccountId = paymentAccounts.value.find(
+    ({ id }) => id === value,
+  )?.id;
+  form.payerAccount = '';
+}
+
+watch(
+  [() => selectedPayer.value?.id, reloadAccounts],
+  async ([payerId], _previous, onCleanup) => {
+    paymentAccounts.value = [];
+    accountState.value = payerId ? 'loading' : 'idle';
+    if (!payerId) return;
+
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    try {
+      const accounts = await getExpensePaymentAccounts(payerId);
+      if (!current) return;
+      paymentAccounts.value = accounts;
+      accountState.value = 'ready';
+    } catch {
+      if (current) accountState.value = 'failed';
+    }
+  },
+  { immediate: true },
+);
 function fingerprint() {
   return JSON.stringify({
     payload: payload(),
@@ -234,6 +361,7 @@ async function loadOptions() {
 watch(
   () => [props.record, props.context],
   () => {
+    cancelInvoiceRecognition();
     Object.assign(
       form,
       reimbursementDraft(
@@ -255,6 +383,7 @@ watch(
 );
 watch(pending, (files) => emit('pendingFiles', files), { immediate: true });
 onMounted(loadOptions);
+onBeforeUnmount(cancelInvoiceRecognition);
 async function addLine() {
   const line = reimbursementLine(newIdempotencyKey(), {
     contractId: form.contractId,
@@ -321,11 +450,11 @@ function chooseFiles(event: Event, line: ReimbursementLine) {
   addFiles(selected, line);
 }
 function pasteFiles(event: ClipboardEvent, line: ReimbursementLine) {
-  if (props.saving) return;
+  if (saving.value) return;
   addFiles(takePastedFiles(event), line);
 }
 function addFiles(selected: File[], line: ReimbursementLine) {
-  if (selected.length === 0 || props.saving) return;
+  if (selected.length === 0 || saving.value) return;
   const seen = new Set(line.pendingFiles.map(pendingFileKey));
   const added = selected.filter((file) => {
     const key = pendingFileKey(file);
@@ -333,9 +462,82 @@ function addFiles(selected: File[], line: ReimbursementLine) {
     seen.add(key);
     return true;
   });
-  pageError.value = submissionFilesError([...pending.value, ...added]);
+  pageError.value = submissionFilesError([...pending.value, ...added], true);
   errorField.value = pageError.value ? `line-${line.localKey}-file` : '';
   if (!pageError.value) line.pendingFiles.push(...added);
+}
+function cancelInvoiceRecognition() {
+  if (!invoiceRequest) return;
+  invoiceRequest.abort();
+  invoiceRequest = undefined;
+  recognizingInvoices.value = false;
+  emit('recognizingInvoices', false);
+}
+async function chooseInvoices(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const selected = [...(input.files ?? [])];
+  input.value = '';
+  if (selected.length === 0 || saving.value) return;
+
+  const seen = new Set(pending.value.map(pendingFileKey));
+  const requested = selected.filter((file) => {
+    const key = pendingFileKey(file);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (requested.length === 0) {
+    invoiceNotice.value = { message: '所选原件已在草稿中。', type: 'warning' };
+    return;
+  }
+  const error = expenseInvoiceFilesError(requested, pending.value);
+  if (error) {
+    invoiceNotice.value = { message: error, type: 'error' };
+    return;
+  }
+
+  invoiceNotice.value = undefined;
+  const request = new AbortController();
+  invoiceRequest = request;
+  recognizingInvoices.value = true;
+  emit('recognizingInvoices', true);
+  let results: ExpenseInvoiceRecognition[] = [];
+  try {
+    const recognized = await recognizeExpenseInvoices(
+      requested,
+      request.signal,
+    );
+    if (Array.isArray(recognized) && recognized.length === requested.length)
+      results = recognized;
+  } catch {
+    // A recognition failure still keeps the original file for manual entry.
+  }
+  if (invoiceRequest !== request) return;
+  invoiceRequest = undefined;
+  recognizingInvoices.value = false;
+  emit('recognizingInvoices', false);
+
+  const { attached, duplicates, lines, reviewFiles } =
+    appendReimbursementInvoices(
+      form,
+      requested.map((file, index) => ({ file, recognition: results[index] })),
+      new Set(categoryOptions.map(({ value }) => value)),
+      filesById.value,
+      newIdempotencyKey,
+    );
+  const skipped = selected.length - requested.length + duplicates;
+  invoiceNotice.value = {
+    message: [
+      lines ? `已新增 ${lines} 条费用明细。` : '',
+      attached ? `已关联 ${attached} 份发票原件。` : '',
+      reviewFiles.length > 0
+        ? `请核对并补填 ${reviewFiles.length} 份发票的信息：${reviewFiles.join('、')}。`
+        : '',
+      skipped ? `已跳过 ${skipped} 份重复原件。` : '',
+    ].join(''),
+    type: reviewFiles.length > 0 || !attached ? 'warning' : 'success',
+  };
+  if (attached) await save();
 }
 function existingFileOptions(line: ReimbursementLine) {
   return props.files
@@ -369,7 +571,9 @@ async function focusField(name: string) {
   );
   field?.scrollIntoView({ block: 'nearest' });
   field
-    ?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button')
+    ?.querySelector<HTMLElement>(
+      'input:not([type="hidden"]), select, textarea, button',
+    )
     ?.focus({ preventScroll: true });
 }
 function validation(field: string) {
@@ -378,14 +582,18 @@ function validation(field: string) {
     : {};
 }
 async function save(submit = false) {
-  if (props.saving || (submit && !reimbursementGroup.value)) return;
-  const error = validateReimbursement(
+  if (saving.value || (submit && !reimbursementGroup.value)) return;
+  let error = validateReimbursement(
     form,
     submit,
     localDate(),
     reimbursementGroup.value,
   );
-  pageError.value = error?.message ?? submissionFilesError(pending.value);
+  if (!error && payerUnavailable.value)
+    error = { field: 'payerEntityId', message: '请重新选择付款公司' };
+  if (!error && accountUnavailable.value)
+    error = { field: 'payerBankAccountId', message: '请改选或清空付款账户' };
+  pageError.value = error?.message ?? submissionFilesError(pending.value, true);
   errorField.value = error?.field ?? '';
   if (pageError.value) {
     const field = errorField.value;
@@ -499,16 +707,16 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
                 size="small"
                 :disabled="saving"
                 @click="openPicker('CONTRACT')"
-                >
-选择合同
-</Button>
+              >
+                选择合同
+              </Button>
               <Button
                 size="small"
                 :disabled="saving"
                 @click="openPicker('ORDER')"
-                >
-选择采购单
-</Button>
+              >
+                选择采购单
+              </Button>
               <Button
                 v-if="form.contractId"
                 size="small"
@@ -550,10 +758,37 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
         >
           <header class="section-heading">
             <h3>费用明细</h3>
-            <Button size="small" :disabled="saving" @click="addLine">
-＋ 添加费用
-</Button>
+            <div class="source-actions">
+              <Button
+                size="small"
+                :disabled="saving"
+                :loading="recognizingInvoices"
+                @click="invoiceInput?.click()"
+              >
+                识别增值税发票
+              </Button>
+              <input
+                ref="invoiceInput"
+                type="file"
+                hidden
+                multiple
+                :accept="EXPENSE_INVOICE_ACCEPT"
+                :disabled="saving"
+                aria-label="选择增值税发票"
+                @change="chooseInvoices"
+              />
+              <Button size="small" :disabled="saving" @click="addLine">
+                ＋ 添加费用
+              </Button>
+            </div>
           </header>
+          <Alert
+            v-if="invoiceNotice"
+            :message="invoiceNotice.message"
+            :type="invoiceNotice.type"
+            show-icon
+            class="editor-alert"
+          />
           <div class="expense-list">
             <div
               v-if="form.expenses.length"
@@ -786,7 +1021,7 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
                     <p>
                       可多选，单份不超过 {{ ATTACHMENT_LIMIT_TEXT }}。{{
                         ATTACHMENT_FORMAT_TEXT
-                      }}。{{ FILE_PASTE_HINT }}。
+                      }}。报销可附数电 XML。{{ FILE_PASTE_HINT }}。
                     </p>
                   </div>
                   <label class="upload-control" :class="{ disabled: saving }">
@@ -796,7 +1031,7 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
                     <input
                       type="file"
                       multiple
-                      :accept="ATTACHMENT_ACCEPT"
+                      :accept="REIMBURSEMENT_ATTACHMENT_ACCEPT"
                       :disabled="saving"
                       :aria-label="`上传第 ${index + 1} 项费用凭证`"
                       @change="chooseFiles($event, line)"
@@ -944,10 +1179,57 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
         >
           <header class="section-heading"><h3>收款与说明</h3></header>
           <div class="field-grid">
-            <Form.Item label="付款公司">
-              <div class="readonly-field">
-                {{ record?.payerSnapshot?.name || '待财务确认' }}
-              </div>
+            <Form.Item
+              label="付款公司"
+              required
+              data-field="payerEntityId"
+              :extra="payerHint"
+              v-bind="validation('payerEntityId')"
+            >
+              <Select
+                :value="form.payerEntityId || undefined"
+                :disabled="saving || loadingOptions"
+                :loading="loadingOptions"
+                :options="payerOptions"
+                allow-clear
+                show-search
+                option-filter-prop="label"
+                placeholder="请选择付款公司"
+                aria-label="付款公司"
+                @update:value="pickPayer"
+              />
+            </Form.Item>
+            <Form.Item
+              label="付款账户"
+              data-field="payerBankAccountId"
+              :extra="accountHint"
+              v-bind="validation('payerBankAccountId')"
+            >
+              <Select
+                :value="form.payerBankAccountId"
+                :disabled="
+                  saving || !selectedPayer || accountState === 'loading'
+                "
+                :loading="accountState === 'loading'"
+                :options="accountOptions"
+                allow-clear
+                show-search
+                option-filter-prop="label"
+                :placeholder="
+                  selectedPayer ? '选择付款账户（选填）' : '请先选择付款公司'
+                "
+                aria-label="付款账户"
+                @update:value="pickAccount"
+              />
+              <Button
+                v-if="accountState === 'failed'"
+                :disabled="saving"
+                size="small"
+                type="link"
+                @click="reloadAccounts++"
+              >
+                重新加载付款账户
+              </Button>
             </Form.Item>
             <Form.Item
               label="垫付人"
@@ -1230,15 +1512,6 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
 .voucher-overview-names {
   margin-top: 4px;
   overflow-wrap: anywhere;
-}
-
-.readonly-field {
-  min-height: 32px;
-  padding: 5px 11px;
-  overflow-wrap: anywhere;
-  background: var(--expense-soft);
-  border: 1px solid var(--expense-border);
-  border-radius: 6px;
 }
 
 .expense-grid {

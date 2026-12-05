@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
+import { useUserStore } from '@vben/stores';
 
 import {
   Alert,
@@ -39,6 +40,7 @@ import {
   retryRequirement,
   supplementRequirement,
 } from '#/api/fdmreq';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 import { useExperienceIdentity } from '#/views/fdmmcp/experience/identity';
 
 import {
@@ -94,6 +96,7 @@ let refreshTimer: ReturnType<typeof setInterval> | undefined;
 let loadGeneration = 0;
 
 const requirement = computed(() => detail.value?.requirement);
+const user = useUserStore();
 const versions = computed(() => (detail.value?.versions ?? []).toReversed());
 const selectedVersion = computed(() =>
   versions.value.find((item) => item.id === selectedVersionId.value),
@@ -444,6 +447,15 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <Space wrap>
+              <ApprovalReminderButton
+                v-if="
+                  status === 'PENDING_CONFIRM' &&
+                  requirement.submitterId === String(user.userInfo?.id ?? '')
+                "
+                :approval-id="requirement.reqNo"
+                button-type="default"
+                source="REQUIREMENT"
+              />
               <TaskExperience
                 v-if="
                   !loadError &&

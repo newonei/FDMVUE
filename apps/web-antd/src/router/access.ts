@@ -33,6 +33,8 @@ async function generateAccess(options: GenerateMenuAndRoutesOptions) {
     '!../views/mes/**/*.vue',
     '!../views/wms/**/*.vue',
   ]);
+  pageMap['../views/bpm/processInstance/index.vue'] = () =>
+    import('#/views/fdmbpm/instances/index.vue').then((page) => page.default);
   const accessStore = useAccessStore();
 
   const layoutMap: ComponentRecordType = {

@@ -19,7 +19,11 @@ import type {
 } from '#/api/fdmplatform';
 import type { ShipmentNote } from '#/api/fdmplatform/business-documents';
 import type { ContractFileListing } from '#/api/fdmplatform/contract-files';
-import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
+import type {
+  ApprovalCustomization,
+  DocumentApprovalTarget,
+  DocumentApprovalView,
+} from '#/api/fdmplatform/document-approval';
 import type { CurrencyConversion } from '#/api/fdmplatform/exchange-rates';
 import type { CreatedProcurementOrders } from '#/api/fdmplatform/procurement';
 import type { ProcurementFinanceRecord } from '#/api/fdmplatform/procurement-finance';
@@ -147,7 +151,7 @@ const emit = defineEmits<{
   close: [];
   copy: [value: Contract];
   refresh: [];
-  updated: [value: Contract];
+  updated: [value: Contract, approval?: DocumentApprovalView];
 }>();
 
 function specCorrectionAttributeChange(
@@ -794,36 +798,44 @@ function startWork(launch: WorkboardLaunch) {
     message.warning(errorText(error));
   }
 }
-function documentUpdated(value: Contract) {
+function documentUpdated(value: Contract, approval?: DocumentApprovalView) {
   if (value.id !== props.contract?.id) return;
-  emit('updated', value);
+  if (approval) emit('updated', value, approval);
+  else emit('updated', value);
   void loadSummary();
   void loadFiles();
   void loadRelatedDocs();
   if (activeTab.value === 'audit') void loadAudit();
 }
-let continuationRefreshSequence = 0;
-async function refreshContinuationContract() {
+let contractRefreshSequence = 0;
+async function refreshCurrentContract(approval?: DocumentApprovalView) {
   const id = props.contract?.id;
   if (!id || !props.open) return;
-  const run = ++continuationRefreshSequence;
+  const run = ++contractRefreshSequence;
   try {
     const latest = await getContract(id);
     if (
-      run === continuationRefreshSequence &&
+      run === contractRefreshSequence &&
       props.open &&
       props.contract?.id === id &&
       latest.version >= props.contract.version
     )
-      documentUpdated(latest);
+      documentUpdated(latest, approval);
   } catch (error) {
     if (
-      run === continuationRefreshSequence &&
+      run === contractRefreshSequence &&
       props.open &&
       props.contract?.id === id
     )
       message.warning(`合同资料刷新失败：${errorText(error)}`);
   }
+}
+function approvalChanged(
+  _target: DocumentApprovalTarget,
+  approval: DocumentApprovalView,
+) {
+  if (approval.synchronized) void refreshCurrentContract(approval);
+  else emit('refresh');
 }
 function editorAttachmentRemoved(latest?: Contract) {
   if (
@@ -835,7 +847,7 @@ function editorAttachmentRemoved(latest?: Contract) {
     return;
   }
   void loadFiles();
-  if (!latest) void refreshContinuationContract();
+  if (!latest) void refreshCurrentContract();
 }
 function specCorrectionSaved(value: Contract) {
   specCorrectionOpen.value = false;
@@ -1353,7 +1365,7 @@ async function download(file: { id: string; name: string }) {
         />
         <DocumentApprovalPanel
           :target="approvalTarget"
-          @changed="emit('refresh')"
+          @changed="approvalChanged"
         />
 
         <AiCheckPanel
@@ -1388,7 +1400,7 @@ async function download(file: { id: string; name: string }) {
               :disabled="childOpen || loading"
               @open-order="openPurchaseOrder"
               @open-tab="openContinuationTab"
-              @refresh="refreshContinuationContract"
+              @refresh="refreshCurrentContract"
             />
           </template>
         </MigrationSource>

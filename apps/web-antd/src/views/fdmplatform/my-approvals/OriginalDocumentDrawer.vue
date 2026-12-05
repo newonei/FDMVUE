@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Contract, Directory, DocumentRow } from '#/api/fdmplatform';
+import type { DocumentApprovalView } from '#/api/fdmplatform/document-approval';
 import type { MyApprovalRow } from '#/api/fdmplatform/my-approvals';
 
 import {
@@ -21,7 +22,10 @@ import { resolveDocumentRow } from '../documents/navigation';
 import OriginalDocumentPreview from './OriginalDocumentPreview.vue';
 
 const props = defineProps<{ target: MyApprovalRow }>();
-const emit = defineEmits<{ close: []; updated: [] }>();
+const emit = defineEmits<{
+  close: [];
+  updated: [approval?: DocumentApprovalView];
+}>();
 const ContractDetail = defineAsyncComponent(() =>
   import('../components/ContractDetail.vue').then((module) => module.default),
 );
@@ -104,10 +108,15 @@ async function loadContract() {
   }
 }
 
-function contractUpdated(value: Contract) {
+function forwardUpdate(approval?: DocumentApprovalView) {
+  if (approval?.synchronized) emit('updated', approval);
+  else emit('updated');
+}
+
+function contractUpdated(value: Contract, approval?: DocumentApprovalView) {
   if (value.id !== props.target.id) return;
   contract.value = value;
-  emit('updated');
+  forwardUpdate(approval);
 }
 
 watch(
@@ -132,7 +141,7 @@ onBeforeUnmount(() => sequence++);
     v-if="target.docType === 'PURCHASE_ORDER'"
     :embedded-order="order"
     @close="emit('close')"
-    @updated="emit('updated')"
+    @updated="forwardUpdate"
   />
   <FinanceDocument
     v-else-if="financeType"
@@ -140,7 +149,7 @@ onBeforeUnmount(() => sequence++);
     :type="financeType"
     open
     @close="emit('close')"
-    @updated="emit('updated')"
+    @updated="(_, approval) => forwardUpdate(approval)"
   />
   <RecordDetail
     v-else-if="recordKind && contractRow && contract"
@@ -149,7 +158,7 @@ onBeforeUnmount(() => sequence++);
     :kind="recordKind"
     open
     @close="emit('close')"
-    @updated="emit('updated')"
+    @updated="forwardUpdate"
   />
   <ContractDetail
     v-else-if="contract && !recordKind && !loadError"

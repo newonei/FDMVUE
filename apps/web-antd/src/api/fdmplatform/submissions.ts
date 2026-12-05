@@ -67,7 +67,9 @@ export function createCustomsWithAttachments(
   fileCategories?: string[],
 ) {
   return files.length > 0
-    ? submit<CustomsBatch>('/customs', body, files, fileCategories)
+    ? submit<CustomsBatch>('/customs', body, files, {
+        categories: fileCategories,
+      })
     : createCustoms(body);
 }
 export function customsActionWithAttachments(
@@ -84,7 +86,7 @@ export function customsActionWithAttachments(
         `/customs/${encodeURIComponent(id)}/actions`,
         { expectedVersion, idempotencyKey, action, payload },
         files,
-        fileCategories,
+        { categories: fileCategories },
       )
     : customsAction(id, expectedVersion, idempotencyKey, action, payload);
 }

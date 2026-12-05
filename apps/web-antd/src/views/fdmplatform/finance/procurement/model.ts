@@ -260,6 +260,9 @@ export function financePayload(
     return {
       ...base,
       advanceUserName: value.advanceUserName,
+      payerBankAccountId: value.payerEntityId
+        ? value.payerBankAccountId
+        : undefined,
       payeeName: value.payeeName,
       payeeAccount: value.payeeAccount,
       expenses: value.expenses.map((row) => ({

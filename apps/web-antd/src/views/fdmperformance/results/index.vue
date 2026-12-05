@@ -33,8 +33,8 @@ import {
   getReview,
   getReviewPage,
   publishResult,
-  remindReview,
 } from '#/api/fdmperformance';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 
 import {
   GRADE_OPTIONS,
@@ -54,7 +54,6 @@ const { access, loadAccess } = usePerformanceAccess();
 const resultLoading = ref(false);
 const batchPublishing = ref(false);
 const reviewLoading = ref(false);
-const remindingReviewId = ref<number>();
 const deletingReviewId = ref<number>();
 const adjustOpen = ref(false);
 const reviewOpen = ref(false);
@@ -238,19 +237,6 @@ async function submitBatchPublish() {
 function openReview(record: JixiaoApi.Review) {
   activeReview.value = record;
   reviewOpen.value = true;
-}
-
-async function submitReviewReminder(record: JixiaoApi.Review) {
-  if (!canRemindReview(record) || record.id === undefined) {
-    return;
-  }
-  remindingReviewId.value = record.id;
-  try {
-    const recipientCount = await remindReview({ reviewId: record.id });
-    message.success(`已向 ${recipientCount} 位当前处理人发送钉钉催办消息`);
-  } finally {
-    remindingReviewId.value = undefined;
-  }
 }
 
 async function removeReview(record: JixiaoApi.Review) {
@@ -524,19 +510,11 @@ onMounted(async () => {
             <Button size="small" type="link" @click="openReview(record)">
               查看
             </Button>
-            <Popconfirm
+            <ApprovalReminderButton
               v-if="canRemindReview(record)"
-              title="确认向该绩效复盘的当前处理人发送钉钉催办消息？"
-              @confirm="submitReviewReminder(record)"
-            >
-              <Button
-                :loading="remindingReviewId === record.id"
-                size="small"
-                type="link"
-              >
-                催办
-              </Button>
-            </Popconfirm>
+              :approval-id="record.id"
+              source="PERFORMANCE_REVIEW"
+            />
             <Popconfirm
               v-if="canDeleteReview(record)"
               title="确认删除该已关闭的误触发绩效复盘？关联钉钉待办会保持关闭。"
@@ -568,6 +546,14 @@ onMounted(async () => {
     </Modal>
 
     <Drawer v-model:open="reviewOpen" :width="640" title="绩效复盘">
+      <template #extra>
+        <ApprovalReminderButton
+          v-if="activeReview?.id && canRemindReview(activeReview)"
+          :approval-id="activeReview.id"
+          button-type="default"
+          source="PERFORMANCE_REVIEW"
+        />
+      </template>
       <ReviewEvidence v-if="reviewOpen && activeReview?.id" :review-id="activeReview.id" />
       <Form v-if="activeReview" layout="vertical">
         <Form.Item label="员工">{{ activeReview.userName }}</Form.Item>

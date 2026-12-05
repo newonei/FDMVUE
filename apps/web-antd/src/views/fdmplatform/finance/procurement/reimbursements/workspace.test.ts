@@ -250,7 +250,7 @@ afterEach(() => {
 
 describe('费用报销真实列表和付款事实', () => {
   it.each([
-    ['CONTRACT', '合同费用报销（外贸、内销、采购共用）'],
+    ['CONTRACT', '合同费用报销'],
     ['HR', '人事费用报销'],
     ['B2C', 'B2C费用报销'],
   ] as const)(

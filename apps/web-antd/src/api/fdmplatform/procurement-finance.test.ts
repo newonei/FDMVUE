@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { recognizeExpenseInvoices } from './expense';
 import {
+  createProcurementFinance,
   PaymentApprovalSetupError,
   previewNewProcurementFinanceApproval,
   procurementFinanceAction,
@@ -29,6 +31,65 @@ const order = { ...fields, contractId: '', orderId: 'order-1' };
 const file = () => new File(['voucher'], '付款凭证.pdf');
 
 beforeEach(() => post.mockReset());
+
+describe('报销发票原件', () => {
+  it('识别按选择顺序发送同名 files，保持服务端结果顺序', async () => {
+    const invoices = [file(), new File(['xml'], '发票.xml')];
+    const results = [{ recognized: false }, { recognized: true, amount: '2' }];
+    post.mockResolvedValueOnce(results);
+    const { signal } = new AbortController();
+
+    await expect(recognizeExpenseInvoices(invoices, signal)).resolves.toBe(
+      results,
+    );
+
+    const [path, form, config] = post.mock.calls[0] as [
+      string,
+      FormData,
+      object,
+    ];
+    expect(path).toBe('/fdmplatform/v1/expense/invoices/recognize');
+    expect([...form.keys()]).toEqual(['files', 'files']);
+    expect((form.getAll('files') as File[]).map(({ name }) => name)).toEqual(
+      invoices.map(({ name }) => name),
+    );
+    expect(config).toMatchObject({ signal });
+  });
+
+  it('xML 可在新建和修改报销草稿保存，付款附件继续按原格式校验', async () => {
+    const invoice = new File(['xml'], '发票.xml');
+    const payload = { expenses: [{ evidenceFileIndexes: [0] }] };
+    const create = {
+      idempotencyKey: 'expense',
+      payload,
+      type: 'REIMBURSEMENT' as const,
+    };
+    const update = {
+      action: 'UPDATE',
+      idempotencyKey: 'edit',
+      expectedVersion: 1,
+      payload,
+    };
+
+    await createProcurementFinance(create, [invoice]);
+    await procurementFinanceAction('expense-1', update, [invoice]);
+
+    expect(post.mock.calls.map(([path]) => path)).toEqual([
+      submissions,
+      `${submissions}/expense-1/actions`,
+    ]);
+    for (const [, form] of post.mock.calls as [string, FormData][])
+      expect((form.get('files') as File).name).toBe('发票.xml');
+    expect(() =>
+      createProcurementFinance({ ...create, type: 'PAYMENT' }, [invoice]),
+    ).toThrow('文件格式');
+    expect(() =>
+      procurementFinanceAction('payment-1', { ...update, payload: {} }, [
+        invoice,
+      ]),
+    ).toThrow('文件格式');
+  });
+});
 
 describe('付款登记附件', () => {
   it.each([

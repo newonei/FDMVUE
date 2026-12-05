@@ -107,10 +107,7 @@ const groupOptions = computed(() => [
     .filter((key) => visibleGroups.value.has(key))
     .map((key) => ({
       key,
-      label:
-        key === 'CONTRACT'
-          ? `${reimbursementGroupLabels[key]}（外贸、内销、采购共用）`
-          : reimbursementGroupLabels[key],
+      label: reimbursementGroupLabels[key],
     })),
 ]);
 const selectedGroup = ref<'ALL' | ReimbursementGroup>();

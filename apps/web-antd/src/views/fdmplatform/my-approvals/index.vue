@@ -41,6 +41,7 @@ import {
   getWarehouseApprovalDocument,
 } from '#/api/fdmplatform/document-approval';
 import { getMyApprovals } from '#/api/fdmplatform/my-approvals';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 import AiReviewStatus from '#/views/fdmaicheck/components/AiReviewStatus.vue';
 
@@ -95,7 +96,7 @@ const columns: TableColumnsType<MyApprovalRow> = [
   { key: 'approvers', title: '当前审批人', width: 158 },
   { key: 'status', title: '审批状态', width: 110 },
   { key: 'time', title: '审批时间', width: 160 },
-  { align: 'right', fixed: 'right', key: 'action', title: '操作', width: 122 },
+  { align: 'right', fixed: 'right', key: 'action', title: '操作', width: 164 },
 ];
 
 const timestampFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -124,6 +125,7 @@ const filter = ref<{
   status?: string;
 }>({});
 const selected = ref<MyApprovalRow>();
+const initialApprovalView = ref<DocumentApprovalView>();
 const showOriginal = ref(false);
 const detailContent = ref<HTMLElement>();
 const approvalPanel = ref<InstanceType<typeof DocumentApprovalPanel>>();
@@ -132,26 +134,16 @@ let sequence = 0;
 let linkSequence = 0;
 interface LinkedApproval {
   approvalId: string;
-  docType: Extract<
-    ApprovalDocType,
-    | 'CUSTOMER_REFUND'
-    | 'PURCHASE_REQUEST'
-    | 'SALES_INVOICE'
-    | 'STOCK_IN'
-    | 'STOCK_OUT'
-  >;
+  docType: ApprovalDocType;
 }
 const linkedApproval = computed<LinkedApproval | undefined>(() => {
   const { approvalId, docType } = route.query ?? {};
   if (
     typeof approvalId === 'string' &&
-    (docType === 'PURCHASE_REQUEST' ||
-      docType === 'CUSTOMER_REFUND' ||
-      docType === 'SALES_INVOICE' ||
-      docType === 'STOCK_IN' ||
-      docType === 'STOCK_OUT')
+    typeof docType === 'string' &&
+    Object.hasOwn(types, docType)
   )
-    return { approvalId, docType };
+    return { approvalId, docType: docType as ApprovalDocType };
   return undefined;
 });
 
@@ -268,7 +260,8 @@ function resetDetailScroll() {
   });
 }
 
-function showDetail(row: MyApprovalRow) {
+function showDetail(row: MyApprovalRow, initialView?: DocumentApprovalView) {
+  initialApprovalView.value = initialView;
   selected.value = row;
   showOriginal.value = false;
   continuationIndex.value = undefined;
@@ -277,6 +270,7 @@ function showDetail(row: MyApprovalRow) {
 
 function closeDetail() {
   linkSequence++;
+  initialApprovalView.value = undefined;
   selected.value = undefined;
   showOriginal.value = false;
   continuationIndex.value = undefined;
@@ -291,7 +285,9 @@ function closeDetail() {
 async function readLinkedDocument(
   docType: LinkedApproval['docType'],
   approvalId: string,
-): Promise<Pick<MyApprovalRow, 'contractId' | 'docNo' | 'id' | 'title'>> {
+): Promise<
+  Pick<MyApprovalRow, 'contractId' | 'docNo' | 'id' | 'title'> | undefined
+> {
   if (docType === 'STOCK_IN' || docType === 'STOCK_OUT') {
     const document = await getWarehouseApprovalDocument(approvalId);
     if (document.docType !== docType)
@@ -325,6 +321,7 @@ async function readLinkedDocument(
         : types[docType].label,
     };
   }
+  if (docType !== 'PURCHASE_REQUEST') return;
   const request = await getPurchaseRequestApprovalDocument(approvalId);
   if (!request.contractId) throw new Error('采购申请审批记录不完整');
   return {
@@ -341,36 +338,62 @@ async function openLinkedApproval(link?: LinkedApproval) {
   if (!routeActive.value || !link) return;
   const { approvalId, docType } = link;
   try {
-    const [document, view] = await Promise.all([
+    const [original, view] = await Promise.all([
       readLinkedDocument(docType, approvalId),
       getDocumentApproval({ approvalId, docType, id: '' }),
     ]);
     if (run !== linkSequence || !routeActive.value) return;
-    if (!view || !document.id)
+    if (view?.approvalId && view.approvalId !== approvalId)
+      throw new Error('审批记录与链接不匹配');
+    if (view?.docType && view.docType !== docType)
+      throw new Error('审批单据类型与链接不匹配');
+    const document =
+      original ??
+      (view?.documentId
+        ? {
+            contractId: view.contractId ?? undefined,
+            docNo: view.documentNo,
+            id: view.documentId,
+            title:
+              view.documentTitle || view.documentNo || types[docType].label,
+          }
+        : undefined);
+    if (!view || !document?.id)
       throw new Error(`${types[docType].label}审批记录不完整`);
-    showDetail({
-      ...document,
-      approvalId,
-      docType,
-      canAction: view.canAction,
-      createTime: view.createTime ?? 0,
-      currentApproverNames: view.nodes.flatMap((node) =>
-        node.users
-          .filter((person) => person.state === 'RUNNING')
-          .map((person) => person.name),
-      ),
-      detailPath: route.fullPath,
-      originatorName: view.originator.name,
-      status:
-        view.status === 'STALE' ? view.status : (view.state ?? view.status),
-    });
+    showDetail(
+      {
+        ...document,
+        approvalId,
+        docType,
+        canAction: view.canAction,
+        createTime: view.createTime ?? 0,
+        currentApproverNames: view.nodes.flatMap((node) =>
+          node.users
+            .filter((person) => person.state === 'RUNNING')
+            .map((person) => person.name),
+        ),
+        detailPath: route.fullPath,
+        originatorName: view.originator.name,
+        status:
+          view.status === 'STALE' ? view.status : (view.state ?? view.status),
+      },
+      { ...view, approvalId },
+    );
   } catch (error) {
     if (run === linkSequence) linkedApprovalError.value = errorText(error);
   }
 }
 
-function refreshAfterOriginalUpdate() {
-  void approvalPanel.value?.reload();
+function refreshAfterOriginalUpdate(approval?: DocumentApprovalView) {
+  if (
+    approval?.synchronized &&
+    approval.approvalId &&
+    approval.approvalId === selected.value?.approvalId
+  ) {
+    initialApprovalView.value = approval;
+    return;
+  }
+  if (!approval?.synchronized) void approvalPanel.value?.reload();
   void load();
 }
 
@@ -648,13 +671,19 @@ onBeforeUnmount(() => {
                   )
                 }}
               </span>
-              <Button
-                v-else-if="column.key === 'action'"
-                :type="record.canAction ? 'primary' : 'default'"
-                @click="showDetail(record as MyApprovalRow)"
-              >
-                {{ record.canAction ? '办理审批' : '查看审批' }}
-              </Button>
+              <template v-else-if="column.key === 'action'">
+                <Button
+                  :type="record.canAction ? 'primary' : 'default'"
+                  @click="showDetail(record as MyApprovalRow)"
+                >
+                  {{ record.canAction ? '办理审批' : '查看审批' }}
+                </Button>
+                <ApprovalReminderButton
+                  v-if="scope === 'INITIATED' && record.status === 'RUNNING'"
+                  :approval-id="record.approvalId"
+                  source="DOCUMENT"
+                />
+              </template>
             </template>
           </Table>
         </section>
@@ -766,6 +795,7 @@ onBeforeUnmount(() => {
           <DocumentApprovalPanel
             :key="selected.approvalId"
             ref="approvalPanel"
+            :initial-view="initialApprovalView"
             :target="approvalTarget"
             class="workbench-approval-panel"
             @changed="onApprovalChanged"

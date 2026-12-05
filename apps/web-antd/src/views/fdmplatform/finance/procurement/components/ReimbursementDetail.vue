@@ -113,9 +113,10 @@ const flowMessage = computed(() => {
         ? '这张报销等你审批，同意后转财务审核。'
         : `等待 ${who} 审批，同意后转财务审核。`;
     }
-    return canApprove.value
-      ? '这张报销等财务审核，通过时确认付款公司和费用所属公司。'
-      : '等待财务审核。';
+    if (!canApprove.value) return '等待财务审核。';
+    return props.record.payerEntityId
+      ? '这张报销等财务审核，通过时确认费用所属公司。'
+      : '这张报销等财务审核，通过时确认付款公司和费用所属公司。';
   }
   if (props.record.status === 'APPROVED') {
     if (paymentLabel.value === '付款资料待核实')
@@ -263,6 +264,13 @@ function factName(value: unknown) {
         </Descriptions.Item>
         <Descriptions.Item label="付款公司">
           {{ record.payerSnapshot?.name || '财务审核时确认' }}
+        </Descriptions.Item>
+        <Descriptions.Item label="付款账户">
+          {{
+            record.payerBankAccountId
+              ? record.payerAccount || '已选择付款账户'
+              : '待财务选择'
+          }}
         </Descriptions.Item>
         <Descriptions.Item label="申请人">
           {{

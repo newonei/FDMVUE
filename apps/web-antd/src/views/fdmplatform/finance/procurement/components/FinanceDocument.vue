@@ -2,7 +2,10 @@
 import type { ActionDefinition } from '../../../data';
 
 import type { BusinessDocumentFile } from '#/api/fdmplatform/business-documents';
-import type { ApprovalCustomization } from '#/api/fdmplatform/document-approval';
+import type {
+  ApprovalCustomization,
+  DocumentApprovalView,
+} from '#/api/fdmplatform/document-approval';
 import type {
   ProcurementFinanceFile,
   ProcurementFinanceRecord,
@@ -41,6 +44,7 @@ import {
   createProcurementFinanceWithAttachments,
   procurementFinanceActionWithAttachments,
 } from '#/api/fdmplatform/submissions';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 import { FdmResizableDrawer } from '#/components/fdm-resizable-drawer';
 import {
   FILE_PASTE_HINT,
@@ -100,7 +104,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   close: [];
-  updated: [record: ProcurementFinanceRecord];
+  updated: [record: ProcurementFinanceRecord, approval?: DocumentApprovalView];
 }>();
 const record = ref<ProcurementFinanceRecord>();
 const loading = ref(false);
@@ -122,6 +126,7 @@ const previewingFile = ref('');
 const actionDefinition = ref<ActionDefinition>();
 const actionOpen = ref(false);
 const approvalOpen = ref(false);
+const invoiceRecognitionActive = ref(false);
 const approvalCustomization = ref<ApprovalCustomization>();
 const approvalRequest = computed(() =>
   approvalCustomization.value
@@ -144,6 +149,7 @@ const childOpen = computed(
   () =>
     actionOpen.value ||
     approvalOpen.value ||
+    invoiceRecognitionActive.value ||
     !!related.value ||
     sourcesOpen.value ||
     reviewOpen.value ||
@@ -294,15 +300,16 @@ function closeAction() {
     });
   else finish();
 }
-/** 在面板里同意或拒绝后，单据状态可能已经回写，重新读一次并通知列表。 */
-async function reloadAfterApproval() {
+/** 重新读取已回写的单据状态并通知列表。 */
+async function reloadAfterApproval(approval?: DocumentApprovalView) {
   const id = record.value?.id;
   if (!id) return;
   try {
     const value = await getProcurementFinance(id);
     if (record.value?.id !== id) return;
     record.value = value;
-    emit('updated', value);
+    if (approval?.synchronized) emit('updated', value, approval);
+    else emit('updated', value);
   } catch (error) {
     pageError.value = errorText(error);
   }
@@ -346,6 +353,7 @@ watch(
   () => {
     actionOpen.value = false;
     approvalOpen.value = false;
+    invoiceRecognitionActive.value = false;
     approvalCustomization.value = undefined;
     related.value = undefined;
     reimbursementInfoOpen.value = false;
@@ -390,11 +398,13 @@ async function save(payload: Record<string, unknown>, quiet = false) {
     record.value = value;
     approvalCustomization.value = undefined;
     await nextTick();
+    if (run !== sequence || !props.open) return undefined;
     reimbursementRef.value?.markSaved();
     operationKeys.delete('UPDATE');
     operationKeys.delete('CREATE');
     emit('updated', value);
     await loadFiles();
+    if (run !== sequence || !props.open) return undefined;
     if (!quiet) message.success('草稿已保存');
     return value;
   } catch (error) {
@@ -424,8 +434,9 @@ async function submitDocument(payload: Record<string, unknown>) {
 }
 /** 部门负责人同意只留可选意见；财务通过时确认公司主体；退回必须写原因。 */
 async function openExpenseApproval(action: string) {
-  if (!record.value) return;
-  const finance = record.value.approvalStage !== 'MANAGER';
+  const current = record.value;
+  if (!current) return;
+  const finance = current.approvalStage !== 'MANAGER';
   const fields = [
     field('reason', action === 'REJECT' ? '退回原因' : '审批意见', 'textarea', {
       required: action === 'REJECT',
@@ -434,24 +445,29 @@ async function openExpenseApproval(action: string) {
   if (action === 'APPROVE' && finance) {
     try {
       const { entities = [] } = await getExpenseContext();
+      if (record.value !== current || !props.open) return;
       const options = (usage: string) =>
         entities
           .filter((entity) => entity.usages?.includes(usage))
           .map((entity) => ({ value: entity.id, label: entity.name }));
       const costs = options('COST');
-      const payers = options('PAY');
       fields.unshift(
         selectField('expenseEntityId', '费用所属公司', costs, {
           default:
-            (record.value.expenseEntityId as string) ||
+            current.expenseEntityId ||
             (costs.length === 1 ? costs[0]!.value : undefined),
         }),
-        selectField('payerEntityId', '付款公司', payers, {
-          default:
-            (record.value.payerEntityId as string) ||
-            (payers.length === 1 ? payers[0]!.value : undefined),
-        }),
       );
+      if (!current.payerEntityId) {
+        const payers = options('PAY');
+        fields.splice(
+          1,
+          0,
+          selectField('payerEntityId', '付款公司', payers, {
+            default: payers.length === 1 ? payers[0]!.value : undefined,
+          }),
+        );
+      }
     } catch (error) {
       pageError.value = errorText(error);
       return;
@@ -820,6 +836,12 @@ function pay() {
     contractId: record.value.contractId,
     orderId: record.value.orderId,
     payerEntityId: record.value.payerEntityId,
+    ...(record.value.type === 'REIMBURSEMENT' && record.value.payerBankAccountId
+      ? {
+          payerAccount: record.value.payerAccount,
+          payerBankAccountId: record.value.payerBankAccountId,
+        }
+      : {}),
     currency: record.value.currency,
     amount: record.value.summary?.availablePaymentAmount,
     payeeName: record.value.payeeName,
@@ -930,6 +952,18 @@ const drawerTitle = computed(() => {
           show-icon
           style="margin-bottom: 12px"
         />
+        <div
+          v-if="
+            record?.type === 'REIMBURSEMENT' && record.canRemindLegacyApproval
+          "
+          class="mb-3 flex justify-end"
+        >
+          <ApprovalReminderButton
+            :approval-id="record.id"
+            button-type="default"
+            source="LEGACY_REIMBURSEMENT"
+          />
+        </div>
         <DocumentApprovalPanel
           v-if="
             showDocumentInfo &&
@@ -941,7 +975,7 @@ const drawerTitle = computed(() => {
             id: record.id,
           }"
           style="margin-bottom: 12px"
-          @changed="reloadAfterApproval"
+          @changed="(_, approval) => reloadAfterApproval(approval)"
         />
         <AiCheckPanel
           v-if="showDocumentInfo && open && record"
@@ -1087,13 +1121,15 @@ const drawerTitle = computed(() => {
           @visibility-change="approvalOpen = $event"
         />
         <ReimbursementForm
-          v-if="showReimbursementEditor"
+          v-if="open && showReimbursementEditor"
           v-show="!showDocumentInfo"
+          :key="recordId"
           ref="reimbursementRef"
           :record="record"
           :context="context"
           :files="files"
           :saving="busy || approvalOpen"
+          @recognizing-invoices="invoiceRecognitionActive = $event"
           @save="(payload) => save(payload)"
           @submit="submitDocument"
         >

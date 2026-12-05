@@ -78,6 +78,7 @@ export interface ProcurementFinanceRecord extends BusinessRecord {
     status: string;
   };
   approvalStage?: string;
+  canRemindLegacyApproval?: boolean;
   exchange?: {
     fallback: boolean;
     fetchedAt: string;
@@ -198,7 +199,14 @@ export function createProcurementFinance(
   files: File[] = [],
 ) {
   return files.length > 0
-    ? submitWithAttachments<ProcurementFinanceRecord>(financePath, data, files)
+    ? submitWithAttachments<ProcurementFinanceRecord>(
+        financePath,
+        data,
+        files,
+        {
+          allowInvoiceXml: data.type === 'REIMBURSEMENT',
+        },
+      )
     : requestClient.post<ProcurementFinanceRecord>(base, data);
 }
 export function procurementFinanceAction(
@@ -218,6 +226,10 @@ export function procurementFinanceAction(
         `${financePath}${path}`,
         data,
         files,
+        {
+          allowInvoiceXml:
+            data.action === 'UPDATE' && Array.isArray(data.payload.expenses),
+        },
       )
     : requestClient.post<ProcurementFinanceRecord>(`${base}${path}`, data);
 }

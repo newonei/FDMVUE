@@ -19,6 +19,28 @@ export interface ExpenseEntity {
   name: string;
   usages?: string[];
 }
+export interface ExpensePayer {
+  companyId: number;
+  id: string;
+  name: string;
+}
+export interface ExpensePaymentAccount {
+  accountNumberTail?: string;
+  bankName?: string;
+  currency?: string;
+  id: number;
+  name: string;
+}
+export interface ExpenseInvoiceRecognition {
+  amount?: number | string;
+  category?: string;
+  error?: string;
+  invoiceDate?: string;
+  invoiceNo?: string;
+  itemName?: string;
+  recognized: boolean;
+  sellerName?: string;
+}
 /** 当前账号在费用报销里的身份，和新建时带出的上次收款信息。 */
 export interface ExpenseContext {
   canAudit: boolean;
@@ -28,6 +50,7 @@ export interface ExpenseContext {
   departmentName?: string;
   entities?: ExpenseEntity[];
   lastPayee?: { payeeAccount?: string; payeeName?: string };
+  payers?: ExpensePayer[];
   reimbursementGroup: ReimbursementGroup;
   userId: number;
   userName: string;
@@ -76,6 +99,32 @@ export interface ExpenseSummary {
 
 export function getExpenseContext() {
   return requestClient.get<ExpenseContext>(`${base}/context`);
+}
+export function getExpensePaymentAccounts(payerEntityId: string) {
+  return requestClient.get<ExpensePaymentAccount[]>(
+    `${base}/payment-accounts`,
+    {
+      params: { payerEntityId },
+      silent: true,
+    },
+  );
+}
+export function recognizeExpenseInvoices(
+  files: readonly File[],
+  signal?: AbortSignal,
+) {
+  const form = new FormData();
+  for (const file of files) form.append('files', file, file.name);
+  return requestClient.post<ExpenseInvoiceRecognition[]>(
+    `${base}/invoices/recognize`,
+    form,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      signal,
+      silent: true,
+      timeout: 300_000,
+    },
+  );
 }
 export function getExpensePage(params: ExpensePageParams) {
   return requestClient.get<PageResult<ProcurementFinanceRecord>>(

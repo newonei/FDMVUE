@@ -1,5 +1,7 @@
 <script lang="ts" setup>
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 import type { TableColumnsType } from 'ant-design-vue';
+import type { ApprovalReminderPreview } from '#/api/fdmdingtalk/approval-reminders';
 import type { JixiaoApi } from '#/api/fdmperformance';
 import type { SystemDeptApi } from '#/api/system/dept';
 import {
@@ -27,7 +29,6 @@ import {
   Input,
   message,
   Modal,
-  Popconfirm,
   Select,
   Space,
   Table,
@@ -44,6 +45,7 @@ import {
   getPerformanceAccess,
   remindInstances,
 } from '#/api/fdmperformance';
+import { previewApprovalReminder } from '#/api/fdmdingtalk/approval-reminders';
 import { getSimpleDeptList } from '#/api/system/dept';
 import { usePerformanceManagementStore } from '#/store/performance-management';
 import { usePerformanceAccess } from '../shared/access';
@@ -77,6 +79,17 @@ const loading = ref(false);
 const loadError = ref(false);
 const exporting = ref(false);
 const reminding = ref(false);
+const reminderOpen = ref(false);
+const reminderLoading = ref(false);
+const reminderRows = ref<{
+  id: number;
+  name: string;
+  preview?: ApprovalReminderPreview;
+}[]>([]);
+const reminderResult = ref<Awaited<ReturnType<typeof remindInstances>>>();
+const readyReminders = computed(() =>
+  reminderRows.value.filter((row) => row.preview?.canSend),
+);
 const deptLoading = ref(false);
 const deptTreeOptions = ref<SystemDeptApi.Dept[]>([]);
 const rows = ref<JixiaoApi.Instance[]>([]);
@@ -218,11 +231,51 @@ function openInstance(row: JixiaoApi.Instance) {
     `/fdmperformance/batches/${row.batchId}/instances/${row.id}`,
   );
 }
-async function remind(instanceIds: number[]) {
+async function openReminder() {
+  if (!canRemindSelected.value || reminderLoading.value) return;
+  const selection = selectedRows.value.map((row) => ({
+    id: row.id as number,
+    name: row.userName || `考核 #${row.id}`,
+  }));
+  reminderRows.value = [];
+  reminderResult.value = undefined;
+  reminderOpen.value = true;
+  reminderLoading.value = true;
+  try {
+    for (let index = 0; index < selection.length; index += 10) {
+      const rest = await Promise.all(
+        selection.slice(index, index + 10).map(async (row) => {
+          try {
+            return {
+              ...row,
+              preview: await previewApprovalReminder({
+                id: String(row.id),
+                source: 'PERFORMANCE_ASSESSMENT',
+              }),
+            };
+          } catch {
+            return row;
+          }
+        }),
+      );
+      reminderRows.value.push(...rest);
+    }
+  } finally {
+    reminderLoading.value = false;
+  }
+}
+
+async function remind() {
+  const ready = readyReminders.value;
+  if (reminding.value || reminderLoading.value || !ready.length || reminderResult.value) return;
   reminding.value = true;
   try {
-    const count = await remindInstances({ instanceIds });
-    message.success(`已提交 ${count} 位处理人的催办消息`);
+    reminderResult.value = await remindInstances({
+      instanceIds: ready.map((row) => row.id),
+      revisions: Object.fromEntries(
+        ready.map((row) => [row.id, row.preview!.revision]),
+      ),
+    });
     selectedIds.value = [];
     await load();
   } finally {
@@ -537,13 +590,10 @@ onBeforeUnmount(() => {
               >共 {{ total }} 条 ·
               {{ SCOPE_LABELS[appliedQuery.scope || 'VISIBLE'] }}</span
             ><Space
-              ><Popconfirm
+              ><Button
                 v-if="canRemindSelected"
-                :title="`催办选中的 ${selectedIds.length} 条考核？`"
-                @confirm="remind(selectedIds)"
-                ><Button :loading="reminding"
-                  >批量催办（{{ selectedIds.length }}）</Button
-                ></Popconfirm
+                @click="openReminder"
+                >批量催办（{{ selectedIds.length }}）</Button
               ><Button
                 v-if="access.canExport"
                 :loading="exporting"
@@ -627,14 +677,12 @@ onBeforeUnmount(() => {
                     type="link"
                     @click="openInstance(record)"
                     >{{ actionLabel(record) }}</Button
-                  ><Popconfirm
+                  ><ApprovalReminderButton
                     v-if="hasAction(record, 'REMIND')"
-                    title="向当前处理人发送催办提醒？"
-                    @confirm="remind([record.id])"
-                    ><Button size="small" type="link" :loading="reminding"
-                      >催办</Button
-                    ></Popconfirm
-                  ><Button
+                    :approval-id="record.id"
+                    source="PERFORMANCE_ASSESSMENT"
+                  />
+                  <Button
                     v-if="hasAction(record, 'CANCEL')"
                     size="small"
                     type="link"
@@ -665,6 +713,50 @@ onBeforeUnmount(() => {
         ><div class="management-panel"><TemplateManager /></div
       ></Tabs.TabPane>
     </Tabs>
+    <Modal
+      v-model:open="reminderOpen"
+      :closable="!reminderLoading && !reminding"
+      :keyboard="!reminderLoading && !reminding"
+      :mask-closable="false"
+      title="批量钉钉 DING 催办"
+    >
+      <Alert v-if="reminderLoading" message="正在查询所选考核的待办人员…" type="info" />
+      <template v-else-if="reminderResult">
+        <p>已提交 {{ reminderResult.sentCount }} 条钉钉 DING</p>
+        <ul v-if="reminderResult.failures.length">
+          <li v-for="item in reminderResult.failures" :key="item.instanceId">
+            {{ reminderRows.find((row) => row.id === item.instanceId)?.name || item.instanceId }}
+            · {{ item.reason }}
+          </li>
+        </ul>
+      </template>
+      <ul v-else class="max-h-80 overflow-y-auto p-0">
+        <li v-for="row in reminderRows" :key="row.id" class="py-2">
+          <strong>{{ row.name }}</strong>
+          <p v-if="!row.preview" class="m-0">暂时无法读取待办</p>
+          <template v-else>
+            <p v-if="row.preview.reason" class="m-0">{{ row.preview.reason }}</p>
+            <p v-for="(person, index) in row.preview.recipients" :key="index" class="m-0">
+              {{ person.name }}{{ person.available ? '' : ` · ${person.reason || '暂不可发送'}` }}
+            </p>
+          </template>
+        </li>
+      </ul>
+      <template #footer>
+        <Button :disabled="reminderLoading || reminding" @click="reminderOpen = false">
+          {{ reminderResult ? '关闭' : '取消' }}
+        </Button>
+        <Button
+          v-if="!reminderResult"
+          :disabled="reminderLoading || !readyReminders.length"
+          :loading="reminding"
+          type="primary"
+          @click="remind"
+        >
+          确认发送（{{ readyReminders.length }} 条考核）
+        </Button>
+      </template>
+    </Modal>
     <Modal
       v-model:open="cancelOpen"
       title="撤销考核"

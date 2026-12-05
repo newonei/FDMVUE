@@ -8,13 +8,14 @@ import { formatDateTime } from '@vben/utils';
 import { Alert, Button, Input, InputNumber, message, Spin, Tag } from 'ant-design-vue';
 
 import { getReportCorrections, reviewReportCorrection, submitReportCorrection } from '#/api/fdmgongchang/stage-stock/report-correction';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 
 import { formatQty, toNumber } from '../stage-stock/model';
 import { businessError } from './business-error';
 import FactoryDialog from './factory-dialog.vue';
 import { quantityPrecision } from './quantity';
 
-const props = defineProps<{ orderId?: number; orderNo?: string; reportSeq?: number; unit?: string }>();
+const props = defineProps<{ correctionId?: number; orderId?: number; orderNo?: string; reportSeq?: number; unit?: string }>();
 const emit = defineEmits<{ saved: [] }>();
 const open = defineModel<boolean>('open', { required: true });
 const batches = ref<ReportCorrectionBatch[]>([]);
@@ -71,6 +72,14 @@ async function load() {
     const result = await getReportCorrections(orderId);
     if (current !== version) return;
     batches.value = result.batches;
+    if (props.correctionId && selectedSeq.value === undefined) {
+      const batch = result.batches.find((item) =>
+        item.pending?.id === props.correctionId ||
+        item.history?.some((record) => record.id === props.correctionId),
+      );
+      if (batch) selectedSeq.value = batch.reportSeq;
+      else errorMessage.value = '该报工更正记录不存在或不可查看';
+    }
     canSubmit.value = result.canSubmit;
     canConfirm.value = result.canConfirm;
   } catch (error) {
@@ -80,7 +89,7 @@ async function load() {
   }
 }
 
-watch([open, () => props.orderId, () => props.reportSeq], () => {
+watch([open, () => props.orderId, () => props.reportSeq, () => props.correctionId], () => {
   ++version;
   loading.value = false;
   batches.value = [];
@@ -238,6 +247,11 @@ const diff = (before?: number, after?: number) => {
           </div>
 
           <div v-if="batch.pending" class="mt-3 space-y-2 rounded-md bg-warning/10 p-2">
+            <ApprovalReminderButton
+              v-if="batch.pending.canRemind"
+              :approval-id="batch.pending.id"
+              source="FACTORY_REPORT_CORRECTION"
+            />
             <p class="m-0 text-sm">{{ batch.pending.applicantName || '报工人员' }}申请更正 · {{ batch.pending.reason }}</p>
             <div v-for="row in batch.pending.rows" :key="row.outputId" class="text-xs tabular-nums">
               {{ batch.rows.find((line) => line.id === row.outputId)?.itemCode }}

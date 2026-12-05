@@ -66,6 +66,7 @@ export interface Mark {
   evidence: string;
 }
 export interface Detail extends Task {
+  canRemind?: boolean;
   drawn?: boolean;
   sourceBankId?: number;
   questions: Question[];

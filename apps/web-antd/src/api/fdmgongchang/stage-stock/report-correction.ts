@@ -23,6 +23,7 @@ export interface ReportCorrectionLine extends ReportCorrectionQuantity {
 
 export interface ReportCorrectionRecord {
   applicantName?: string;
+  canRemind?: boolean;
   createTime?: string;
   id: number;
   originalRows?: Array<ReportCorrectionQuantity & { outputId: number }>;

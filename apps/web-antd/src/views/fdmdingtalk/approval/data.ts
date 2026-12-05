@@ -87,7 +87,7 @@ export function useGridColumns(): VxeTableGridOptions['columns'] {
     },
     {
       title: '操作',
-      width: 100,
+      width: 140,
       fixed: 'right',
       slots: { default: 'actions' },
     },

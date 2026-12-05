@@ -13,6 +13,7 @@ import {
   getDocumentApproval,
   rejectDocument,
 } from '#/api/fdmplatform/document-approval';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 
 import { errorText } from '../data';
 import {
@@ -28,7 +29,10 @@ import {
   waitedText,
 } from './document-approval';
 
-const props = defineProps<{ target?: DocumentApprovalTarget }>();
+const props = defineProps<{
+  initialView?: DocumentApprovalView;
+  target?: DocumentApprovalTarget;
+}>();
 const emit = defineEmits<{
   changed: [target: DocumentApprovalTarget, view: DocumentApprovalView];
 }>();
@@ -42,8 +46,11 @@ const remark = ref('');
 const showRecords = ref(false);
 const now = ref(Date.now());
 const timer = setInterval(() => (now.value = Date.now()), 60_000);
-onBeforeUnmount(() => clearInterval(timer));
 let sequence = 0;
+onBeforeUnmount(() => {
+  ++sequence;
+  clearInterval(timer);
+});
 
 const targetKey = computed(() =>
   props.target
@@ -51,18 +58,29 @@ const targetKey = computed(() =>
       `${props.target.docType}|${props.target.contractId ?? ''}|${props.target.id}`
     : '',
 );
+const reminderId = computed(
+  () => view.value?.approvalId || props.target?.approvalId,
+);
+
+function display(
+  target: DocumentApprovalTarget,
+  value: DocumentApprovalView | null,
+) {
+  view.value = value;
+  if (value?.synchronized) emit('changed', target, value);
+}
 
 async function load() {
+  const target = props.target;
+  if (!target || loading.value) return;
+  const key = targetKey.value;
   const run = ++sequence;
   error.value = '';
-  if (!props.target) {
-    view.value = null;
-    return;
-  }
   loading.value = true;
   try {
-    const value = await getDocumentApproval(props.target);
-    if (run === sequence) view.value = value ?? null;
+    const value = await getDocumentApproval(target);
+    if (run === sequence && key === targetKey.value)
+      display(target, value ?? null);
   } catch (error_) {
     if (run === sequence) error.value = errorText(error_);
   } finally {
@@ -71,12 +89,26 @@ async function load() {
 }
 
 watch(
-  targetKey,
-  () => {
+  [targetKey, () => props.initialView],
+  ([key, initial], [previousKey, previousInitial]) => {
+    const target = props.target;
+    const matchingInitial =
+      initial?.approvalId && initial.approvalId === target?.approvalId
+        ? initial
+        : undefined;
+    if (
+      key === previousKey &&
+      (!matchingInitial || matchingInitial === previousInitial)
+    )
+      return;
+    ++sequence;
+    loading.value = false;
+    error.value = '';
     view.value = null;
     remark.value = '';
     showRecords.value = false;
-    void load();
+    if (target && matchingInitial) display(target, matchingInitial);
+    else void load();
   },
   { immediate: true },
 );
@@ -128,6 +160,11 @@ defineExpose({ reload: load, submitting });
       <Button size="small" type="link" :loading="loading" @click="load">
         刷新
       </Button>
+      <ApprovalReminderButton
+        v-if="view?.canRemind && reminderId"
+        :approval-id="reminderId"
+        source="DOCUMENT"
+      />
     </header>
     <Alert v-if="error" type="error" :message="error" show-icon />
     <template v-if="view">

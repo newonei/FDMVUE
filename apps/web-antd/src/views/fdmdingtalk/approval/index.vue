@@ -3,7 +3,8 @@ import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type { DingTalkApprovalApi } from '#/api/fdmdingtalk/approval';
 import type { ActionItem } from '#/components/table-action/typing';
 
-import { computed, h, onMounted, ref } from 'vue';
+import { computed, h, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 
@@ -37,6 +38,7 @@ import {
   getDingTalkApprovalTodoCount,
   rejectDingTalkApproval,
 } from '#/api/fdmdingtalk/approval';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 import { formatApprovalTime, parseApprovalFilterTime } from '#/utils/approval-time';
 
 import AttachmentList from './attachment-list.vue';
@@ -44,6 +46,8 @@ import BusinessDocumentView from './business-document-view.vue';
 import { useGridColumns, useGridFormSchema } from './data';
 
 defineOptions({ name: 'FdmDingtalkApproval' });
+
+const route = useRoute();
 
 interface SearchFormValues {
   keyword?: string;
@@ -327,6 +331,7 @@ function isCurrentLoadedDetail(approval: DingTalkApprovalApi.Detail) {
 
 function scopeChanged(scope: number | string) {
   activeScope.value = scope as DingTalkApprovalApi.Scope;
+  closeCurrentDetail();
   void gridApi.query();
 }
 
@@ -369,6 +374,21 @@ async function openDetail(row: DingTalkApprovalApi.Approval) {
     }
   }
 }
+
+let openedLinkId: string | undefined;
+watch(
+  [() => route.query.processInstanceId, templateLoaded],
+  ([id, loaded]) => {
+    if (typeof id !== 'string' || !id.trim()) {
+      openedLinkId = undefined;
+      return;
+    }
+    if (!loaded || id === openedLinkId) return;
+    openedLinkId = id;
+    void openDetail({ canAction: false, processInstanceId: id });
+  },
+  { immediate: true },
+);
 
 async function refreshAfterAction(processInstanceId: string) {
   try {
@@ -555,6 +575,15 @@ function getRowActions(row: DingTalkApprovalApi.Approval): ActionItem[] {
       onClick: () => openDetail(row),
     },
   ];
+}
+
+function showReminder(row?: DingTalkApprovalApi.Approval) {
+  const status = row?.status?.trim().toUpperCase();
+  return (
+    activeScope.value === 'STARTED' &&
+    !!row?.processInstanceId &&
+    (status === 'RUNNING' || status === 'PROCESSING')
+  );
 }
 
 function originatorText(row?: DingTalkApprovalApi.Approval) {
@@ -863,7 +892,14 @@ function resultMeta(value?: string) {
       </template>
 
       <template #actions="{ row }">
-        <TableAction :actions="getRowActions(row)" />
+        <Space :size="0">
+          <TableAction :actions="getRowActions(row)" />
+          <ApprovalReminderButton
+            v-if="showReminder(row)"
+            :approval-id="row.processInstanceId"
+            source="DINGTALK"
+          />
+        </Space>
       </template>
     </Grid>
 
@@ -874,6 +910,12 @@ function resultMeta(value?: string) {
       destroy-on-close
     >
       <template #extra>
+        <ApprovalReminderButton
+          v-if="detail && showReminder(detail)"
+          :approval-id="detail.processInstanceId"
+          button-type="default"
+          source="DINGTALK"
+        />
         <Space v-if="hasActionableTask(currentActionTarget)">
           <Button
             v-access:code="['fdmdingtalk:approval:approve']"

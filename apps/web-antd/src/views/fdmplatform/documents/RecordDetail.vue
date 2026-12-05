@@ -15,6 +15,10 @@ import type {
 } from '#/api/fdmplatform';
 import type { MigrationInfo } from '#/api/fdmplatform/business-documents';
 import type { ContractFileListing } from '#/api/fdmplatform/contract-files';
+import type {
+  DocumentApprovalTarget,
+  DocumentApprovalView,
+} from '#/api/fdmplatform/document-approval';
 import type { CreatedProcurementOrders } from '#/api/fdmplatform/procurement';
 
 import {
@@ -115,7 +119,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   navigate: [kind: DocumentKind];
-  updated: [];
+  updated: [approval?: DocumentApprovalView];
 }>();
 /** 采购单执行抽屉（采购订单页同一个组件），异步加载避免与采购订单页循环引用 */
 const PurchaseOrderExecution = defineAsyncComponent(
@@ -623,7 +627,11 @@ const lineColumns = computed<LineColumn[]>(() =>
       ),
   })),
 );
-async function load(force = false, initialContract?: Contract) {
+async function load(
+  force = false,
+  initialContract?: Contract,
+  keepRecord = false,
+) {
   if (!props.open || !props.row || (childOpen.value && !force)) return;
   const { contractId, id } = props.row;
   const initial =
@@ -631,7 +639,7 @@ async function load(force = false, initialContract?: Contract) {
   const current = ++sequence;
   loading.value = true;
   pageError.value = '';
-  record.value = undefined;
+  if (!keepRecord) record.value = undefined;
   try {
     const [value, people] = await Promise.all([
       initial ?? getContract(contractId),
@@ -720,6 +728,17 @@ function updated() {
   actionOpen.value = false;
   void load();
   emit('updated');
+}
+function approvalChanged(
+  _target: DocumentApprovalTarget,
+  view: DocumentApprovalView,
+) {
+  if (!view.synchronized) {
+    updated();
+    return;
+  }
+  void load(false, undefined, true);
+  emit('updated', view);
 }
 function openRelated(launch: RelatedCreation) {
   if (!contract.value || !record.value || childOpen.value) return;
@@ -924,13 +943,9 @@ const mainAction = computed(() => {
       />
       <DocumentApprovalPanel
         v-if="approvalTarget && open"
-        :key="
-          request || invoice || refund
-            ? `${record.id}:${contract.version}`
-            : record.id
-        "
+        :key="record.id"
         :target="approvalTarget"
-        @changed="updated"
+        @changed="approvalChanged"
       />
       <ReceiptSections
         v-if="receipt"

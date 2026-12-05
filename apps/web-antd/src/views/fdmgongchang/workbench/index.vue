@@ -5,7 +5,7 @@ import type { OrderDraft } from './order-report';
 import type { FdmgongchangScheduleApi } from '#/api/fdmgongchang/schedule';
 import type { FdmgongchangWorkbenchApi as Api } from '#/api/fdmgongchang/workbench';
 
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 
 import { buildUUID } from '@vben/utils';
@@ -27,6 +27,7 @@ import {
 
 import { businessError, reportFailureText } from '../shared/business-error';
 import FactorySwitch from '../shared/factory-switch.vue';
+import ReportCorrectionDialog from '../shared/report-correction-dialog.vue';
 import { sliceVolume } from '../shared/slice-wage';
 import { useFactory } from '../shared/use-factory';
 import { deriveOutputs, toNumber } from '../stage-stock/model';
@@ -61,6 +62,8 @@ const submitting = ref(false);
 const reportError = ref('');
 const listReportMode = ref<'details' | 'quick'>();
 const reportAfterPicking = ref(false);
+const linkedCorrection = ref<ReturnType<typeof linkedCorrectionQuery>>();
+const linkedCorrectionOpen = ref(false);
 
 async function reload() {
   job.my = await getWorkbench(props.process);
@@ -83,12 +86,14 @@ async function load() {
   noFactory.value = false;
   try {
     if (!factory.loaded.value) await factory.load();
-    const linkedTask = linkedTaskQuery();
-    if (linkedTask) {
-      if (!factory.factories.value.some((item) => item.id === linkedTask.factoryId)) {
+    const correction = linkedCorrectionQuery();
+    const linkedTask = correction ? undefined : linkedTaskQuery();
+    const linkFactory = correction?.factoryId ?? linkedTask?.factoryId;
+    if (linkFactory !== undefined) {
+      if (!factory.factories.value.some((item) => item.id === linkFactory)) {
         throw new Error('报工链接中的工厂不可访问，请联系管理员');
       }
-      factory.select(linkedTask.factoryId);
+      factory.select(linkFactory);
     }
     if (factory.factoryId.value === null) {
       noFactory.value = true;
@@ -96,6 +101,14 @@ async function load() {
     }
     const [, options] = await Promise.all([reload(), getWorkbenchOptions()]);
     job.options = options;
+    if (correction && (
+      correction.id !== linkedCorrection.value?.id ||
+      correction.orderId !== linkedCorrection.value?.orderId ||
+      correction.factoryId !== linkedCorrection.value?.factoryId
+    )) {
+      linkedCorrection.value = correction;
+      linkedCorrectionOpen.value = true;
+    }
     if (linkedTask) {
       const prepare = await prepareWorkbenchTask(linkedTask.taskId);
       const process = job.my?.processes.find((item) => item.code === prepare.task.process);
@@ -110,6 +123,14 @@ async function load() {
   }
 }
 onMounted(load);
+watch(
+  () => route.query.reportCorrectionId,
+  (value) => {
+    linkedCorrection.value = undefined;
+    linkedCorrectionOpen.value = false;
+    if (value) void load();
+  },
+);
 
 async function changeFactory(id: number) {
   factory.select(id);
@@ -119,12 +140,24 @@ async function changeFactory(id: number) {
 }
 
 /** 钉钉简版入口只传工厂和任务 ID，工厂权限与任务内容仍由服务端确认。 */
+function validLinkId(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9]\d*$/.test(value) &&
+    Number.isSafeInteger(Number(value));
+}
+
+function linkedCorrectionQuery() {
+  const { factoryId, orderId, reportCorrectionId } = route.query;
+  if (reportCorrectionId === undefined) return;
+  if (!validLinkId(factoryId) || !validLinkId(orderId) || !validLinkId(reportCorrectionId)) {
+    throw new Error('报工更正链接无效，请重新打开');
+  }
+  return { factoryId: Number(factoryId), id: Number(reportCorrectionId), orderId: Number(orderId) };
+}
+
 function linkedTaskQuery() {
   const { factoryId, taskId } = route.query;
   if (factoryId === undefined && taskId === undefined) return;
-  const validId = (value: unknown): value is string =>
-    typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
-  if (!validId(factoryId) || !validId(taskId)) throw new Error('报工链接无效，请重新打开');
+  if (!validLinkId(factoryId) || !validLinkId(taskId)) throw new Error('报工链接无效，请重新打开');
   return { factoryId: Number(factoryId), taskId: Number(taskId) };
 }
 
@@ -490,6 +523,13 @@ function back() {
         />
         <PieceStep v-else-if="job.step === 'piece'" :finish-selected="!!listReportMode && job.finish" :submitting="submitting" @back="back" @submit="submit" />
         <DoneStep v-else-if="job.step === 'done'" @again="again" @home="goHome" />
+        <ReportCorrectionDialog
+          v-if="linkedCorrection"
+          v-model:open="linkedCorrectionOpen"
+          :correction-id="linkedCorrection.id"
+          :order-id="linkedCorrection.orderId"
+          @saved="reloadAfterSave"
+        />
       </template>
       <div v-else class="h-80"></div>
     </Spin>

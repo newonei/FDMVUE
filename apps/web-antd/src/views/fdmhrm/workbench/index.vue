@@ -44,6 +44,7 @@ import {
   submitStaffRequest,
   withdrawStaffRequest,
 } from '#/api/fdmhrm/workbench';
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 
 import MyTimeOffBalance from '../attendance/MyTimeOffBalance.vue';
 import MyDirectTeam from '../employee/MyDirectTeam.vue';
@@ -297,15 +298,20 @@ function openRoleAction(key: string) {
   }
 }
 watch(
-  () => route?.query.requestId,
-  (value) => {
+  [() => route?.query.requestId, () => route?.query.reviewType],
+  ([value, type]) => {
     const id = Number(value);
-    if (review.value && Number.isSafeInteger(id) && id > 0) {
+    focused.value = undefined;
+    teamFocus.value = undefined;
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    if (type === 'team' && teamReview.value) {
+      switchRole('MANAGER');
+      teamFocus.value = id;
+      tabs.value = 'team-inbox';
+    } else if (type !== 'team' && review.value) {
       switchRole('HR');
       focused.value = id;
       tabs.value = 'inbox';
-    } else {
-      focused.value = undefined;
     }
   },
   { immediate: true },
@@ -780,6 +786,11 @@ async function withdraw(id: number) {
             <Table.Column title="操作" key="actions">
               <template #default="{ record }">
                 <Space v-if="record.status === 'PENDING'">
+                  <ApprovalReminderButton
+                    v-if="tabs === 'mine'"
+                    :approval-id="record.id"
+                    source="HR_STAFF_REQUEST"
+                  />
                   <Popconfirm
                     v-if="tabs === 'mine'"
                     title="确认撤回申请？"

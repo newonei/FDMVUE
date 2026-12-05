@@ -34,6 +34,17 @@ function readyDraft() {
   );
 }
 describe('报销编辑器金额、来源和行凭证', () => {
+  it('读取已保存的待补填费用时，仍保留空费用类别和日期', () => {
+    const draft = reimbursementDraft(
+      { expenses: [{ amount: 18, evidenceRefs: ['invoice'] }] },
+      () => 'saved-invoice',
+    );
+    expect(draft.expenses[0]).toMatchObject({
+      category: '',
+      expenseDate: '',
+      evidenceRefs: ['invoice'],
+    });
+  });
   it('费用公司与付款公司独立保存，不编造申请人和入账状态', () => {
     const draft = readyDraft();
     const body = reimbursementPayload(draft);
@@ -162,7 +173,7 @@ describe('报销编辑器金额、来源和行凭证', () => {
       '归属产品',
     );
   });
-  it('通用费用不绑定合同也能提交，不用选公司主体；选其他要写用途', () => {
+  it('通用费用提交须选付款公司，允许暂缺付款账户和费用公司', () => {
     const draft = readyDraft();
     draft.expenseEntityId = '';
     draft.payerEntityId = '';
@@ -171,6 +182,12 @@ describe('报销编辑器金额、来源和行凭证', () => {
     line.orderId = '';
     line.contractItemId = '';
     line.category = 'OFFICE';
+    expect(validateReimbursement(draft, false, '2026-09-18')).toBeUndefined();
+    expect(validateReimbursement(draft, true, '2026-09-18')).toMatchObject({
+      field: 'payerEntityId',
+      message: '请选择付款公司',
+    });
+    draft.payerEntityId = 'pay-company';
     expect(validateReimbursement(draft, true, '2026-09-18')).toBeUndefined();
     line.category = 'OTHER';
     line.remark = ' ';

@@ -59,8 +59,9 @@ const emit = defineEmits<{
 }>();
 const form = reactive(financeDraft());
 const entities = ref<ProcurementSetting[]>([]);
-/** 钉钉审批通过的报销还没有公司主体，第一笔付款时确认。 */
+/** 首笔付款时补充报销尚未确认的公司主体。 */
 const sourceNeedsCompanies = ref(false);
+const sourcePayerLocked = ref(false);
 const expenseEntityId = ref('');
 const orderPickerOpen = ref(false);
 const sourcePickerOpen = ref(false);
@@ -109,6 +110,7 @@ async function loadSource() {
     if (form.sourceDocumentId !== id) return;
     sourceLabel.value = documentLabel(value, '已选择单据');
     sourceNeedsCompanies.value = needsCompanies(value);
+    sourcePayerLocked.value = !!value.payerEntityId;
     if (props.type === 'PAYMENT' && !form.payerEntityId && value.payerEntityId)
       form.payerEntityId = value.payerEntityId;
     if (
@@ -188,6 +190,7 @@ watch(
     sourceLines.value = [];
     orderAmount.value = '';
     sourceNeedsCompanies.value = false;
+    sourcePayerLocked.value = false;
     expenseEntityId.value = String(props.record?.expenseEntityId ?? '');
     Object.assign(form, financeDraft(props.record ?? props.context));
     if (props.type === 'PAYMENT_PLAN' && form.periods.length === 0)
@@ -252,6 +255,7 @@ function chooseSource(record: ProcurementFinanceRecord) {
   sourcePickerOpen.value = false;
   sourceLabel.value = documentLabel(record, '已选择单据');
   sourceNeedsCompanies.value = needsCompanies(record);
+  sourcePayerLocked.value = !!record.payerEntityId;
   if (props.type === 'COST_ALLOCATION')
     form.groups = allocationGroupsAfterSourceChange(
       form.groups,
@@ -263,9 +267,12 @@ function chooseSource(record: ProcurementFinanceRecord) {
   form.orderId = record.orderId ?? '';
   form.currency = record.currency;
   if (props.type === 'PAYMENT') {
-    form.payerBankAccountId = undefined;
+    form.payerBankAccountId =
+      record.type === 'REIMBURSEMENT' ? record.payerBankAccountId : undefined;
     form.existingJournalEntryId = undefined;
-    form.payerAccount = '';
+    form.payerAccount = form.payerBankAccountId
+      ? (record.payerAccount ?? '')
+      : '';
   }
   form.payerEntityId = record.payerEntityId ?? '';
   form.payeeName = String(record.payeeName ?? '');
@@ -378,7 +385,8 @@ defineExpose({ payload });
           v-model:value="form.payerEntityId"
           :disabled="
             saving ||
-            (type === 'PAYMENT' && !sourceNeedsCompanies) ||
+            (type === 'PAYMENT' &&
+              (!sourceNeedsCompanies || sourcePayerLocked)) ||
             !!form.periodId
           "
           :options="payerOptions"

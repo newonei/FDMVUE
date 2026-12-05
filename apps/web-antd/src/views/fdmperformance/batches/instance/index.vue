@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import ApprovalReminderButton from '#/components/approval-reminder/ApprovalReminderButton.vue';
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type { JixiaoApi } from '#/api/fdmperformance';
@@ -1267,6 +1268,12 @@ onBeforeUnmount(() => {
           >
         </div>
         <Space>
+          <ApprovalReminderButton
+            v-if="instance?.id && hasAction(instance, 'REMIND')"
+            :approval-id="instance.id"
+            button-type="default"
+            source="PERFORMANCE_ASSESSMENT"
+          />
           <Button
             v-if="canSaveDraft"
             :loading="savingDraft"

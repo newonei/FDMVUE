@@ -1,8 +1,13 @@
 import type { ExpenseDraft, FinanceDraft } from '../model';
 
-import type { ReimbursementGroup } from '#/api/fdmplatform/expense';
+import type {
+  ExpenseInvoiceRecognition,
+  ReimbursementGroup,
+} from '#/api/fdmplatform/expense';
 
 import BigNumber from 'bignumber.js';
+
+import { submissionFilesError } from '#/api/fdmplatform/submission-files';
 
 import {
   currencyScale,
@@ -23,6 +28,28 @@ export interface ReimbursementError {
   field: string;
   message: string;
 }
+export const EXPENSE_INVOICE_ACCEPT = '.pdf,.xml';
+const MAX_EXPENSE_INVOICE_BYTES = 20 * 1024 * 1024;
+const MAX_EXPENSE_INVOICE_FILES = 10;
+
+export function pendingFileKey(file: File) {
+  return JSON.stringify([file.name, file.size, file.lastModified, file.type]);
+}
+
+export function expenseInvoiceFilesError(
+  files: readonly File[],
+  pending: readonly File[],
+) {
+  if (files.length > MAX_EXPENSE_INVOICE_FILES) return '每次最多识别 10 张发票';
+  for (const file of files) {
+    if (!/\.(pdf|xml)$/i.test(file.name))
+      return `${file.name} 不支持识别，请选择带文字层的 PDF 或数电 XML 发票`;
+    if (file.size <= 0 || file.size > MAX_EXPENSE_INVOICE_BYTES)
+      return `${file.name} 大小须大于 0 且不超过 20 MB`;
+  }
+  return submissionFilesError([...pending, ...files], true);
+}
+
 export function localDate() {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -45,7 +72,13 @@ export function reimbursementDraft(
   source: Record<string, unknown>,
   nextKey: () => string,
 ): ReimbursementDraft {
-  const draft = financeDraft(source);
+  const expenses = Array.isArray(source.expenses)
+    ? source.expenses.map((line) => ({
+        ...line,
+        category: line.category ?? '',
+      }))
+    : [];
+  const draft = financeDraft({ ...source, expenses });
   return {
     ...draft,
     expenseEntityId: String(source.expenseEntityId ?? ''),
@@ -76,6 +109,121 @@ export function copyReimbursementLine(
 export function reimbursementFiles(draft: ReimbursementDraft) {
   return draft.expenses.flatMap((line) => line.pendingFiles);
 }
+
+function isPlaceholder(line: ReimbursementLine, draft: ReimbursementDraft) {
+  return (
+    !line.id &&
+    !line.sourceKey &&
+    !line.category &&
+    !line.amount &&
+    (!line.expenseDate || line.expenseDate === localDate()) &&
+    !line.remark &&
+    line.contractId === draft.contractId &&
+    line.orderId === draft.orderId &&
+    !line.contractItemId &&
+    line.evidenceRefs.length === 0 &&
+    line.pendingFiles.length === 0
+  );
+}
+
+function invoiceFields(
+  recognition: ExpenseInvoiceRecognition | undefined,
+  currency: string,
+  categories: ReadonlySet<unknown>,
+) {
+  const invoiceNo = recognition?.invoiceNo?.trim();
+  const date = recognition?.invoiceDate ?? '';
+  const amount = new BigNumber(recognition?.amount ?? '');
+  const category = recognition?.category;
+  return {
+    amount:
+      currency.trim().toUpperCase() === 'CNY' &&
+      amount.isFinite() &&
+      amount.gt(0) &&
+      (amount.decimalPlaces() ?? 0) <= 2
+        ? amount.toFixed(amount.decimalPlaces() ?? 0)
+        : '',
+    category: category && categories.has(category) ? category : '',
+    expenseDate:
+      /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= localDate() ? date : '',
+    remark: [
+      recognition?.itemName?.trim(),
+      recognition?.sellerName?.trim(),
+      invoiceNo ? `发票号 ${invoiceNo}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+      .slice(0, 1000),
+    sourceKey: invoiceNo ? `reimbursement-invoice:${invoiceNo}` : undefined,
+  };
+}
+
+export function appendReimbursementInvoices(
+  draft: ReimbursementDraft,
+  invoices: readonly { file: File; recognition?: ExpenseInvoiceRecognition }[],
+  categories: ReadonlySet<unknown>,
+  savedFiles: ReadonlyMap<string, Pick<File, 'name' | 'size'>>,
+  nextKey: () => string,
+) {
+  const original = draft.expenses[0];
+  const placeholder =
+    draft.expenses.length === 1 && original && isPlaceholder(original, draft)
+      ? original
+      : undefined;
+  const invoiceLines = new Map(
+    draft.expenses.map((line) => [line.sourceKey, line]),
+  );
+  const newLines = new Set<string>();
+  const reviewFiles: string[] = [];
+  let attached = 0;
+  let duplicates = 0;
+
+  for (const { file, recognition } of invoices) {
+    const fields = invoiceFields(recognition, draft.currency, categories);
+    let line = fields.sourceKey
+      ? invoiceLines.get(fields.sourceKey)
+      : undefined;
+    if (line) {
+      const matchingPending = line.pendingFiles.some(
+        (pending) => pendingFileKey(pending) === pendingFileKey(file),
+      );
+      const matchingSaved = line.evidenceRefs.some((reference) => {
+        const saved = savedFiles.get(reference);
+        return saved?.name === file.name && saved.size === file.size;
+      });
+      if (matchingPending || matchingSaved) {
+        duplicates++;
+        continue;
+      }
+      if (newLines.has(line.localKey)) {
+        line.amount ||= fields.amount;
+        line.category ||= fields.category;
+        line.expenseDate ||= fields.expenseDate;
+      }
+    } else {
+      line = reimbursementLine(nextKey(), {
+        contractId: draft.contractId,
+        orderId: draft.orderId,
+        ...fields,
+      });
+      if (placeholder && newLines.size === 0) draft.expenses.splice(0, 1, line);
+      else draft.expenses.push(line);
+      newLines.add(line.localKey);
+      if (fields.sourceKey) invoiceLines.set(fields.sourceKey, line);
+    }
+    line.pendingFiles.push(file);
+    attached++;
+    if (
+      !recognition?.recognized ||
+      !line.amount ||
+      !line.category ||
+      !line.expenseDate
+    )
+      reviewFiles.push(file.name);
+  }
+  return { attached, duplicates, lines: newLines.size, reviewFiles };
+}
+
 export function reimbursementPayload(
   draft: ReimbursementDraft,
 ): Record<string, unknown> {
@@ -120,6 +268,7 @@ export function validateReimbursement(
     return missing('currency', '请选择报销币种');
   if (submit) {
     if (!draft.name.trim()) return missing('name', '请填写报销主题');
+    if (!draft.payerEntityId) return missing('payerEntityId', '请选择付款公司');
     if (draft.expenses.length === 0)
       return missing('expenses', '请添加至少一项费用');
   }

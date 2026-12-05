@@ -1,6 +1,13 @@
-import type { DocumentApprovalView } from '#/api/fdmplatform/document-approval';
+import type { App } from 'vue';
 
-import { describe, expect, it } from 'vitest';
+import type {
+  DocumentApprovalTarget,
+  DocumentApprovalView,
+} from '#/api/fdmplatform/document-approval';
+
+import { createApp } from 'vue';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   nodeModeLabel,
@@ -11,6 +18,18 @@ import {
   timeText,
   waitedText,
 } from './document-approval';
+import DocumentApprovalPanel from './DocumentApprovalPanel.vue';
+
+const getDocumentApproval = vi.hoisted(() => vi.fn());
+vi.mock('#/api/fdmplatform/document-approval', () => ({
+  approveDocument: vi.fn(),
+  getDocumentApproval,
+  rejectDocument: vi.fn(),
+}));
+vi.mock('#/components/approval-reminder/ApprovalReminderButton.vue', () => ({
+  default: () => null,
+}));
+vi.mock('../data', () => ({ errorText: (error: Error) => error.message }));
 
 function view(overrides: Partial<DocumentApprovalView> = {}) {
   return {
@@ -80,5 +99,73 @@ describe('document approval panel', () => {
     expect(waitedText(1, 1 + 26 * 3_600_000)).toBe('已等待 1 天 2 小时');
     expect(recordLabel('EXECUTE_TASK_NORMAL', 'AGREE')).toBe('同意');
     expect(recordLabel('START_PROCESS_INSTANCE', 'NONE')).toBe('发起审批');
+  });
+});
+
+describe('opening an approval', () => {
+  const target: DocumentApprovalTarget = {
+    approvalId: 'approval-1',
+    docType: 'SALES_CONTRACT',
+    id: 'contract-1',
+  };
+  let root: HTMLDivElement;
+  let app: App;
+  const onChanged = vi.fn();
+
+  function mount(initialView?: DocumentApprovalView) {
+    root = document.createElement('div');
+    document.body.append(root);
+    app = createApp(DocumentApprovalPanel, { initialView, onChanged, target });
+    return app.mount(root) as unknown as { reload: () => Promise<void> };
+  }
+
+  afterEach(() => {
+    app?.unmount();
+    root?.remove();
+    getDocumentApproval.mockReset();
+    onChanged.mockReset();
+  });
+
+  it('only reads once while loading and emits the synchronized result once', async () => {
+    const result = view({
+      state: 'AGREED',
+      status: 'AGREED',
+      synchronized: true,
+    });
+    let finish!: (result: DocumentApprovalView) => void;
+    getDocumentApproval.mockReturnValue(
+      new Promise((resolve) => (finish = resolve)),
+    );
+
+    const panel = mount();
+    await panel.reload();
+    expect(getDocumentApproval).toHaveBeenCalledExactlyOnceWith(target);
+
+    finish(result);
+    await vi.waitFor(() =>
+      expect(onChanged).toHaveBeenCalledExactlyOnceWith(target, result),
+    );
+  });
+
+  it('displays the matching prefetched view and reads again only on refresh', async () => {
+    const initial = view({ approvalId: target.approvalId, synchronized: true });
+    getDocumentApproval.mockResolvedValue(view());
+
+    const panel = mount(initial);
+    expect(getDocumentApproval).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledExactlyOnceWith(target, initial);
+
+    await panel.reload();
+    expect(getDocumentApproval).toHaveBeenCalledExactlyOnceWith(target);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a prefetched view for a different approval', async () => {
+    getDocumentApproval.mockResolvedValue(view());
+    mount(view({ approvalId: 'other-approval', synchronized: true }));
+
+    await vi.waitFor(() => expect(root.textContent).toContain('审批中'));
+    expect(getDocumentApproval).toHaveBeenCalledExactlyOnceWith(target);
+    expect(onChanged).not.toHaveBeenCalled();
   });
 });
