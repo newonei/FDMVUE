@@ -197,7 +197,7 @@ describe('报销编辑器金额、来源和行凭证', () => {
     line.remark = '饮水机换水';
     expect(validateReimbursement(draft, true, '2026-09-18')).toBeUndefined();
   });
-  it('合同费用可暂存草稿，提交须为每项费用关联合同和产品', () => {
+  it('可混合提交有关联和无关联的费用，选择合同时仍须选产品', () => {
     const draft = readyDraft();
     const first = draft.expenses[0]!;
     first.contractId = 'contract-a';
@@ -210,14 +210,8 @@ describe('报销编辑器金额、来源和行凭证', () => {
     };
     draft.expenses.push(second);
 
-    const submitError = () =>
-      validateReimbursement(draft, true, '2026-09-18', 'CONTRACT');
-    expect(
-      validateReimbursement(draft, false, '2026-09-18', 'CONTRACT'),
-    ).toBeUndefined();
-    expect(submitError()).toMatchObject({
-      field: 'line-second-source',
-    });
+    const submitError = () => validateReimbursement(draft, true, '2026-09-18');
+    expect(submitError()).toBeUndefined();
     second.orderId = 'order';
     second.contractId = 'contract-b';
     expect(submitError()).toMatchObject({
@@ -229,16 +223,10 @@ describe('报销编辑器金额、来源和行凭证', () => {
       'reimbursementGroup',
     );
   });
-  it.each(['FINANCE', 'HR', 'B2C'] as const)(
-    '%s 报销可直接提交部门费用',
-    (group) => {
-      expect(
-        validateReimbursement(readyDraft(), true, '2026-09-18', group),
-      ).toBeUndefined();
-    },
-  );
   it('独立费用不伪造合同关联，从合同入口新建时带入首行来源', () => {
-    expect(reimbursementPayload(readyDraft()).contractId).toBeUndefined();
+    const draft = readyDraft();
+    expect(validateReimbursement(draft, true, '2026-09-18')).toBeUndefined();
+    expect(reimbursementPayload(draft).contractId).toBeUndefined();
     const source = reimbursementDraft(
       { contractId: 'contract', orderId: 'order' },
       () => 'key',

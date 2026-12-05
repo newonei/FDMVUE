@@ -11,6 +11,8 @@ import { createApp, defineComponent, h, nextTick, reactive, ref } from 'vue';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getExpenseContext } from '#/api/fdmplatform/expense';
+
 import ReimbursementForm from './ReimbursementForm.vue';
 
 const mocks = vi.hoisted(() => ({
@@ -423,7 +425,12 @@ describe('专用报销编辑器实际交互', () => {
     expect(host.textContent).toContain('receipt.pdf');
     expect(editor.value!.pendingAttachments()).toEqual([receipt, payment]);
   });
-  it('无需选择处理人即可携带已有凭据提交审批', async () => {
+  it('业务报销无需指定合同或处理人即可携带已有凭据提交审批', async () => {
+    const expenseContext = await getExpenseContext();
+    vi.mocked(getExpenseContext).mockResolvedValueOnce({
+      ...expenseContext,
+      reimbursementGroup: 'CONTRACT',
+    });
     const { host, submitted } = await mountEditor({
       name: '费用',
       currency: 'CNY',
@@ -442,6 +449,7 @@ describe('专用报销编辑器实际交互', () => {
         },
       ],
     });
+    expect(host.textContent).toContain('合同费用报销');
     expect(host.querySelector('[data-field="handlerUserId"]')).toBeNull();
     button(host, '提交审批').click();
     expect(submitted).toHaveBeenCalledWith(
@@ -457,6 +465,7 @@ describe('专用报销编辑器实际交互', () => {
         ],
       }),
     );
+    expect(submitted.mock.calls[0]?.[0].expenses[0].contractId).toBeUndefined();
   });
   it('付款公司和账户可分别保存，换公司清空出款账户并保留上次收款信息', async () => {
     const { host, editor, saved, submitted } = await mountEditor();

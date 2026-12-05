@@ -1,9 +1,6 @@
 import type { ExpenseDraft, FinanceDraft } from '../model';
 
-import type {
-  ExpenseInvoiceRecognition,
-  ReimbursementGroup,
-} from '#/api/fdmplatform/expense';
+import type { ExpenseInvoiceRecognition } from '#/api/fdmplatform/expense';
 
 import BigNumber from 'bignumber.js';
 
@@ -261,7 +258,6 @@ export function validateReimbursement(
   draft: ReimbursementDraft,
   submit: boolean,
   today = localDate(),
-  group: ReimbursementGroup = 'GENERAL',
 ): ReimbursementError | undefined {
   const missing = (field: string, message: string) => ({ field, message });
   if (!/^[A-Z]{3}$/.test(draft.currency.trim().toUpperCase()))
@@ -297,8 +293,6 @@ export function validateReimbursement(
     if (submit && !line.category) return fail('category', '请选择费用类别');
     if (submit && line.category === 'OTHER' && !line.remark?.trim())
       return fail('remark', '选「其他」时请写清用途');
-    if (submit && group === 'CONTRACT' && !line.contractId?.trim())
-      return fail('source', '请选择合同或关联合同的采购单');
     if (submit && line.contractId && !line.contractItemId)
       return fail('product', '关联合同时请选择归属产品');
     if (

@@ -118,9 +118,6 @@ const reimbursementGroup = computed(() =>
     ? (props.record.reimbursementGroup ?? 'GENERAL')
     : me.value?.reimbursementGroup,
 );
-const requiresContract = computed(
-  () => reimbursementGroup.value === 'CONTRACT',
-);
 const pageError = ref('');
 const lookupError = ref('');
 const loadingOptions = ref(false);
@@ -583,12 +580,7 @@ function validation(field: string) {
 }
 async function save(submit = false) {
   if (saving.value || (submit && !reimbursementGroup.value)) return;
-  let error = validateReimbursement(
-    form,
-    submit,
-    localDate(),
-    reimbursementGroup.value,
-  );
+  let error = validateReimbursement(form, submit, localDate());
   if (!error && payerUnavailable.value)
     error = { field: 'payerEntityId', message: '请重新选择付款公司' };
   if (!error && accountUnavailable.value)
@@ -602,7 +594,7 @@ async function save(submit = false) {
     );
     if (line && field.endsWith('-file')) {
       lineDetail.value = { key: line.localKey, kind: 'voucher' };
-    } else if (line && /-(product|source)$/.test(field)) {
+    } else if (line && field.endsWith('-product')) {
       lineDetail.value = { key: line.localKey, kind: 'source' };
     }
     if (field) await focusField(field);
@@ -800,7 +792,7 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
               <span>费用类别 <em>*</em></span>
               <span>金额（{{ form.currency }}） <em>*</em></span>
               <span>用途说明</span>
-              <span>关联业务 <em v-if="requiresContract">*</em></span>
+              <span>关联业务</span>
               <span>凭证 <em>*</em></span>
               <span>操作</span>
             </div>
@@ -944,20 +936,11 @@ defineExpose({ payload, pendingAttachments, isDirty, markSaved });
                 :id="detailId(line, 'source')"
                 class="line-detail source-detail"
               >
-                <Form.Item
-                  :label="requiresContract ? '关联合同' : '关联业务'"
-                  :required="requiresContract"
-                  :data-field="`line-${line.localKey}-source`"
-                  v-bind="validation(`line-${line.localKey}-source`)"
-                >
+                <Form.Item label="关联业务">
                   <div class="expense-source">
                     <span class="source-label">
                       {{
-                        line.contractId
-                          ? sourceLabel(line)
-                          : requiresContract
-                            ? '请选择合同或采购单'
-                            : '不关联业务单据'
+                        line.contractId ? sourceLabel(line) : '不关联业务单据'
                       }}
                     </span>
                     <div class="source-actions">
